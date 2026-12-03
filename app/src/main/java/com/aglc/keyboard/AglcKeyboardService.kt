@@ -191,7 +191,7 @@ class AglcKeyboardService : InputMethodService() {
     private fun commitCombining(combining: String) {
         val ic = currentInputConnection ?: return
         val before = ic.getTextBeforeCursor(2, 0)?.toString() ?: ""
-        if (before.isNotEmpty() && combining.startsWith("\u03")) {
+        if (before.isNotEmpty() && combining.startsWith("\\u03")) {
             val combined = Normalizer.normalize(before + combining, Normalizer.Form.NFC)
             ic.deleteSurroundingText(before.length, 0)
             ic.commitText(combined, 1)

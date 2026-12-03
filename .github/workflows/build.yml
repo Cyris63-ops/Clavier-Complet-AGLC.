@@ -9,12 +9,11 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '17'
-      - uses: android-actions/setup-android@v3
-      - name: Generate Gradle Wrapper & Build APK
+      - name: Install Gradle & Build APK
         run: |
-          gradle wrapper --gradle-version 8.5
-          chmod +x gradlew
-          ./gradlew assembleDebug
+          wget -q https://gradle.org
+          unzip -q gradle-8.5-bin.zip
+          ./gradle-8.5/bin/gradle assembleDebug
       - uses: actions/upload-artifact@v4
         with:
           name: Clavier-AGLC-APK

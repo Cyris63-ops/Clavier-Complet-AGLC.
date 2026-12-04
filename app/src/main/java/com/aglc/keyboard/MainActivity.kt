@@ -1,56 +1,256 @@
 package com.aglc.keyboard
 
+import android.Manifest
+import android.content.Context
 import android.content.Intent
+import android.graphics.Color
+import android.graphics.Typeface
+import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
+import android.text.InputType
 import android.view.Gravity
+import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
-import android.widget.Button
-import android.widget.EditText
-import android.widget.LinearLayout
-import android.widget.TextView
+import android.widget.*
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.app.ActivityCompat
 
 class MainActivity : AppCompatActivity() {
+
+    private val prefs by lazy { getSharedPreferences("aglc_prefs", Context.MODE_PRIVATE) }
+    private lateinit var statusWallpaper: TextView
+    private lateinit var shortcutsContainer: LinearLayout
+
+    private val pickImageLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            try {
+                contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            } catch (_: Exception) {}
+            prefs.edit().putString("wallpaper_uri", uri.toString()).apply()
+            statusWallpaper.text = "Fond photo : Actif ✅"
+            Toast.makeText(this, "Fond d'écran enregistré !", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        val layout = LinearLayout(this).apply {
+        ActivityCompat.requestPermissions(
+            this,
+            arrayOf(Manifest.permission.RECORD_AUDIO),
+            101
+        )
+
+        val scroll = ScrollView(this).apply {
+            setBackgroundColor(Color.parseColor("#121318"))
+            isFillViewport = true
+        }
+
+        val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(48, 80, 48, 48)
+            setPadding(44, 60, 44, 80)
         }
 
         val title = TextView(this).apply {
-            text = "Clavier AGLC Complet"
+            text = "Clavier AGLC Pro v2.0"
             textSize = 24f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            setPadding(0, 0, 0, 8)
+        }
+
+        val subtitle = TextView(this).apply {
+            text = "Clavier complet français, anglais & langues camerounaises"
+            textSize = 13f
+            setTextColor(Color.parseColor("#9AA0A6"))
             setPadding(0, 0, 0, 32)
         }
 
-        val btnEnable = Button(this).apply {
-            text = "1. Activer le clavier dans les paramètres"
+        root.addView(title)
+        root.addView(subtitle)
+
+        // Section 1 : Activation
+        root.addView(makeSectionTitle("1. Activation rapide"))
+        root.addView(makeButton("Activer dans les paramètres Android", "#007A5E") {
+            startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
+        })
+        root.addView(makeButton("Choisir Clavier AGLC Cameroun", "#2A2E39") {
+            val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
+            imm.showInputMethodPicker()
+        })
+
+        // Section 2 : Thèmes & Fond d'écran
+        root.addView(makeSectionTitle("2. Thèmes & Fond d'écran"))
+        val themeRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            weightSum = 4f
+            setPadding(0, 0, 0, 16)
+        }
+        val themes = listOf(
+            "Sombre" to "dark",
+            "Gboard" to "gboard",
+            "Cameroun" to "cameroon",
+            "Clair" to "light"
+        )
+        for ((label, key) in themes) {
+            val btn = Button(this).apply {
+                text = label
+                textSize = 12f
+                setTextColor(Color.WHITE)
+                setBackgroundColor(Color.parseColor("#2A2E39"))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    setMargins(6, 0, 6, 0)
+                }
+                setOnClickListener {
+                    prefs.edit().putString("theme", key).apply()
+                    Toast.makeText(this@MainActivity, "Thème $label appliqué !", Toast.LENGTH_SHORT).show()
+                }
+            }
+            themeRow.addView(btn)
+        }
+        root.addView(themeRow)
+
+        statusWallpaper = TextView(this).apply {
+            val hasWall = !prefs.getString("wallpaper_uri", null).isNullOrEmpty()
+            text = if (hasWall) "Fond photo : Actif ✅" else "Fond photo : Aucun (couleur unie)"
+            textSize = 13f
+            setTextColor(Color.parseColor("#BDC1C6"))
+            setPadding(0, 4, 0, 12)
+        }
+        root.addView(statusWallpaper)
+
+        val wallBtnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            weightSum = 2f
+        }
+        wallBtnRow.addView(Button(this).apply {
+            text = "Choisir une photo"
+            setTextColor(Color.WHITE)
+            setBackgroundColor(Color.parseColor("#1E6091"))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                setMargins(0, 0, 8, 12)
+            }
             setOnClickListener {
-                startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
+                pickImageLauncher.launch(arrayOf("image/*"))
+            }
+        })
+        wallBtnRow.addView(Button(this).apply {
+            text = "Retirer la photo"
+            setTextColor(Color.WHITE)
+            setBackgroundColor(Color.parseColor("#5C2B29"))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                setMargins(8, 0, 0, 12)
+            }
+            setOnClickListener {
+                prefs.edit().remove("wallpaper_uri").apply()
+                statusWallpaper.text = "Fond photo : Aucun (couleur unie)"
+                Toast.makeText(this@MainActivity, "Photo retirée", Toast.LENGTH_SHORT).show()
+            }
+        })
+        root.addView(wallBtnRow)
+
+        val alphaLabel = TextView(this).apply {
+            text = "Opacité des touches sur photo (${prefs.getInt("key_alpha", 215)}/255)"
+            textSize = 13f
+            setTextColor(Color.parseColor("#BDC1C6"))
+        }
+        val alphaSeek = SeekBar(this).apply {
+            max = 255
+            progress = prefs.getInt("key_alpha", 215)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar?, p: Int, f: Boolean) {
+                    val v = p.coerceAtLeast(60)
+                    alphaLabel.text = "Opacité des touches sur photo ($v/255)"
+                    prefs.edit().putInt("key_alpha", v).apply()
+                }
+                override fun onStartTrackingTouch(s: SeekBar?) {}
+                override fun onStopTrackingTouch(s: SeekBar?) {}
+            })
+        }
+        root.addView(alphaLabel)
+        root.addView(alphaSeek)
+
+        // Section 3 : Sensations de frappe
+        root.addView(makeSectionTitle("3. Vibration & Son de frappe"))
+        val vibSwitch = Switch(this).apply {
+            text = "Vibration au toucher (Haptique)"
+            isChecked = prefs.getBoolean("haptic_enabled", true)
+            setTextColor(Color.WHITE)
+            setPadding(0, 12, 0, 12)
+            setOnCheckedChangeListener { _, checked ->
+                prefs.edit().putBoolean("haptic_enabled", checked).apply()
             }
         }
-
-        val btnSelect = Button(this).apply {
-            text = "2. Choisir le Clavier AGLC"
-            setOnClickListener {
-                val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
-                imm.showInputMethodPicker()
+        val vibStrengthLabel = TextView(this).apply {
+            text = "Force de la vibration : ${prefs.getInt("haptic_ms", 18)} ms"
+            textSize = 13f
+            setTextColor(Color.parseColor("#BDC1C6"))
+        }
+        val vibSeek = SeekBar(this).apply {
+            max = 50
+            progress = prefs.getInt("haptic_ms", 18)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar?, p: Int, f: Boolean) {
+                    val ms = p.coerceAtLeast(5)
+                    vibStrengthLabel.text = "Force de la vibration : $ms ms"
+                    prefs.edit().putInt("haptic_ms", ms).apply()
+                }
+                override fun onStartTrackingTouch(s: SeekBar?) {}
+                override fun onStopTrackingTouch(s: SeekBar?) {}
+            })
+        }
+        val soundSwitch = Switch(this).apply {
+            text = "Son des touches (Clic)"
+            isChecked = prefs.getBoolean("sound_enabled", false)
+            setTextColor(Color.WHITE)
+            setPadding(0, 16, 0, 16)
+            setOnCheckedChangeListener { _, checked ->
+                prefs.edit().putBoolean("sound_enabled", checked).apply()
             }
         }
+        root.addView(vibSwitch)
+        root.addView(vibStrengthLabel)
+        root.addView(vibSeek)
+        root.addView(soundSwitch)
 
-        val testBox = EditText(this).apply {
-            hint = "3. Teste ton clavier AGLC ici (ex: ǿ̧, ɤ, ə, ɓ, ŋ)..."
-            minLines = 3
+        // Section 4 : Dictionnaire personnel / Abréviations
+        root.addView(makeSectionTitle("4. Mes raccourcis de texte"))
+        val trigInput = EditText(this).apply {
+            hint = "Raccourci (ex: mb)"
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.GRAY)
         }
+        val expInput = EditText(this).apply {
+            hint = "Texte complet (ex: Mbə̀lì)"
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.GRAY)
+        }
+        root.addView(trigInput)
+        root.addView(expInput)
+        root.addView(makeButton("Ajouter ce raccourci", "#007A5E") {
+            val k = trigInput.text.toString().trim().lowercase()
+            val v = expInput.text.toString().trim()
+            if (k.isNotEmpty() && v.isNotEmpty()) {
+                val map = loadShortcuts().toMutableMap()
+                map[k] = v
+                saveShortcuts(map)
+                trigInput.setText("")
+                expInput.setText("")
+                refreshShortcutsUI()
+            }
+        })
+        shortcutsContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        root.addView(shortcutsContainer)
+        refreshShortcutsUI()
 
-        layout.addView(title)
-        layout.addView(btnEnable)
-        layout.addView(btnSelect)
-        layout.addView(testBox)
-        setContentView(layout)
-    }
-}
+        // Section 5 : Zone de test
+        

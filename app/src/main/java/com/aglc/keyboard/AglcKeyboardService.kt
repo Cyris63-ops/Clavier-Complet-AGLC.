@@ -1052,4 +1052,231 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
             override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
         }
     }
-    
+        private fun makeOneHandSideBar(colors: IntArray, isLeft: Boolean): LinearLayout {
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(8, 8, 8, 8)
+            addView(makeSpecialKey("⛶", 1f, colors, 255, false) { oneHandMode = 0; scheduleRebuild() })
+            addView(makeSpecialKey(if (isLeft) "→" else "←", 1f, colors, 255, false) {
+                oneHandMode = if (isLeft) 2 else 1
+                scheduleRebuild()
+            })
+        }
+    }
+
+    private fun makeSpaceKey(weight: Float, colors: IntArray, alpha: Int): TextView {
+        var downX = 0f
+        var moved = false
+        var lastSpaceTime = 0L
+        return TextView(this).apply {
+            text = "AGLC • FR/EN"
+            textSize = 12f
+            typeface = cleanFont
+            setTextColor(Color.parseColor("#9AA0A6"))
+            gravity = Gravity.CENTER
+            background = makeRoundedBg(colors[1], alpha, 14f)
+            layoutParams = LinearLayout.LayoutParams(0, (124 * heightScale).toInt(), weight).apply {
+                setMargins(3, 4, 3, 4)
+            }
+            setOnTouchListener { _, ev ->
+                when (ev.action) {
+                    MotionEvent.ACTION_DOWN -> { downX = ev.x; moved = false; true }
+                    MotionEvent.ACTION_MOVE -> {
+                        val dx = ev.x - downX
+                        if (kotlin.math.abs(dx) > 28f) {
+                            moved = true
+                            downX = ev.x
+                            feedback()
+                            val code = if (dx > 0) KeyEvent.KEYCODE_DPAD_RIGHT else KeyEvent.KEYCODE_DPAD_LEFT
+                            sendDownUpKeyEvents(code)
+                        }
+                        true
+                    }
+                    MotionEvent.ACTION_UP -> {
+                        if (!moved) {
+                            feedback()
+                            val now = System.currentTimeMillis()
+                            val before = currentInputConnection?.getTextBeforeCursor(2, 0)?.toString() ?: ""
+                            if (now - lastSpaceTime < 350 && before.endsWith(" ") && before.length >= 2 && before[0].isLetterOrDigit()) {
+                                currentInputConnection?.deleteSurroundingText(1, 0)
+                                currentInputConnection?.commitText(". ", 1)
+                                if (shiftState == 0) shiftState = 1
+                            } else {
+                                currentInputConnection?.commitText(" ", 1)
+                            }
+                            lastSpaceTime = now
+                            scheduleRebuild()
+                        }
+                        true
+                    }
+                    else -> false
+                }
+            }
+        }
+    }
+
+    private fun makeBackspaceKey(weight: Float, colors: IntArray, alpha: Int): TextView {
+        return TextView(this).apply {
+            text = "⌫"
+            textSize = 18f
+            typeface = cleanFont
+            setTextColor(colors[4])
+            gravity = Gravity.CENTER
+            background = makeRoundedBg(colors[2], alpha, 14f)
+            layoutParams = LinearLayout.LayoutParams(0, (124 * heightScale).toInt(), weight).apply {
+                setMargins(3, 4, 3, 4)
+            }
+            setOnTouchListener { _, ev ->
+                when (ev.action) {
+                    MotionEvent.ACTION_DOWN -> {
+                        feedback()
+                        deleteOneChar()
+                        deleteRunnable = object : Runnable {
+                            override fun run() {
+                                deleteOneChar()
+                                handler.postDelayed(this, 65)
+                            }
+                        }
+                        handler.postDelayed(deleteRunnable!!, 380)
+                        true
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        deleteRunnable?.let { handler.removeCallbacks(it) }
+                        scheduleRebuild()
+                        true
+                    }
+                    else -> false
+                }
+            }
+        }
+    }
+
+    private fun deleteOneChar() {
+        val ic = currentInputConnection ?: return
+        val before = ic.getTextBeforeCursor(1, 0)?.toString() ?: ""
+        if (before.isNotEmpty()) {
+            lastDeletedText = before + (lastDeletedText ?: "")
+            ic.deleteSurroundingText(1, 0)
+        }
+    }
+
+    private fun commitChar(ch: String) {
+        val ic = currentInputConnection ?: return
+        if (ch == " " || ch == "." || ch == "," || ch == "!" || ch == "?") learnCurrentWord()
+        ic.commitText(ch, 1)
+        if (shiftState == 1) shiftState = 0
+        scheduleRebuild()
+    }
+
+    private fun learnCurrentWord() {
+        if (incognito) return
+        val w = getCurrentWordPrefix().trim().lowercase()
+        if (w.length >= 2 && learnedWords.add(w)) {
+            prefs.edit().putStringSet("learned_words", learnedWords).apply()
+        }
+    }
+
+    private fun applyCombining(comb: String) {
+        val ic = currentInputConnection ?: return
+        val before = ic.getTextBeforeCursor(1, 0)?.toString() ?: ""
+        if (before.isNotEmpty()) ic.commitText(comb, 1)
+    }
+
+    private fun stripLastDiacritic() {
+        val ic = currentInputConnection ?: return
+        val before = ic.getTextBeforeCursor(1, 0)?.toString() ?: ""
+        if (before.isNotEmpty() && Character.getType(before[0]) == Character.NON_SPACING_MARK.toInt()) {
+            ic.deleteSurroundingText(1, 0)
+        }
+    }
+
+    private fun sendEnter() {
+        learnCurrentWord()
+        val ic = currentInputConnection ?: return
+        ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
+        ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
+    }
+
+    private fun getCurrentWordPrefix(): String {
+        val before = currentInputConnection?.getTextBeforeCursor(30, 0)?.toString() ?: return ""
+        val idx = before.indexOfLast { it.isWhitespace() }
+        return if (idx == -1) before else before.substring(idx + 1)
+    }
+
+    private fun computeSuggestions(): List<String> {
+        val prefix = getCurrentWordPrefix()
+        if (prefix.isEmpty()) return listOf("Bonjour", "C'est", "Mbə̀lì")
+        val low = prefix.lowercase()
+        val shortcuts = mutableMapOf<String, String>()
+        val raw = prefs.getString("custom_shortcuts", "aglc=Alphabet Général des Langues Camerounaises|mb=Mbə̀lì") ?: ""
+        for (entry in raw.split("|")) {
+            val p = entry.split("=", limit = 2)
+            if (p.size == 2 && p[0].isNotBlank()) shortcuts[p[0]] = p[1]
+        }
+        val res = mutableListOf<String>()
+        shortcuts[low]?.let { res.add(it) }
+        for (w in (learnedWords + baseWords)) {
+            if (w.startsWith(low) && w != low && !res.contains(w)) {
+                val formatted = if (prefix[0].isUpperCase()) w.replaceFirstChar { it.uppercase() } else w
+                res.add(formatted)
+                if (res.size >= 3) break
+            }
+        }
+        if (res.isEmpty()) res.add(prefix)
+        return res.take(3)
+    }
+
+    private fun acceptSuggestion(word: String) {
+        val ic = currentInputConnection ?: return
+        val prefix = getCurrentWordPrefix()
+        if (prefix.isNotEmpty()) ic.deleteSurroundingText(prefix.length, 0)
+        ic.commitText("$word ", 1)
+        scheduleRebuild()
+    }
+
+    private fun toggleVoiceInput() {
+        if (isListening) {
+            speechRecognizer?.stopListening()
+            isListening = false
+            scheduleRebuild()
+            return
+        }
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            Toast.makeText(this, "Reconnaissance vocale indisponible", Toast.LENGTH_SHORT).show()
+            return
+        }
+        speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
+            setRecognitionListener(object : RecognitionListener {
+                override fun onReadyForSpeech(p: Bundle?) { isListening = true; scheduleRebuild() }
+                override fun onBeginningOfSpeech() {}
+                override fun onRmsChanged(r: Float) {}
+                override fun onBufferReceived(b: ByteArray?) {}
+                override fun onEndOfSpeech() { isListening = false; scheduleRebuild() }
+                override fun onError(e: Int) { isListening = false; scheduleRebuild() }
+                override fun onResults(results: Bundle?) {
+                    isListening = false
+                    val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+                    if (!spoken.isNullOrBlank()) currentInputConnection?.commitText("$spoken ", 1)
+                    scheduleRebuild()
+                }
+                override fun onPartialResults(p: Bundle?) {}
+                override fun onEvent(t: Int, p: Bundle?) {}
+            })
+        }
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "fr-FR")
+        }
+        speechRecognizer?.startListening(intent)
+    }
+
+    private fun makeRoundedBg(color: Int, alpha: Int, radiusDp: Float): GradientDrawable {
+        val r = color and 0x00FFFFFF or (alpha shl 24)
+        return GradientDrawable().apply {
+            setColor(r)
+            cornerRadius = radiusDp
+        }
+    }
+}
+

@@ -959,4 +959,25 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
                     isListening = false
                     val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
                     if (!spoken.isNullOrBlank()) currentInputConnection?.commitText("$spoken ", 1)
-                    
+                           rebuildKeyboard()
+                }
+                override fun onPartialResults(p: Bundle?) {}
+                override fun onEvent(t: Int, p: Bundle?) {}
+            })
+        }
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "fr-FR")
+        }
+        speechRecognizer?.startListening(intent)
+    }
+
+    private fun makeRoundedBg(color: Int, alpha: Int, radiusDp: Float): GradientDrawable {
+        val r = color and 0x00FFFFFF or (alpha shl 24)
+        return GradientDrawable().apply {
+            setColor(r)
+            cornerRadius = radiusDp
+        }
+    }
+}
+

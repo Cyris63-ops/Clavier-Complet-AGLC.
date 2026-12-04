@@ -566,4 +566,152 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
         panel.addView(r3View)
         panel.addView(buildBottomRow(colors, alpha))
     }
+        private fun buildToolsPanel(panel: LinearLayout, colors: IntArray, alpha: Int) {
+        val page0 = listOf(
+            listOf("Redimensionner" to "HEIGHT", "Partager" to "SHARE"),
+            listOf("Paramètres" to "SETTINGS", "Flottant" to "FLOAT"),
+            listOf("Thème" to "SETTINGS", "Édition <I>" to "EDIT")
+        )
+        val page1 = listOf(
+            listOf("Une main" to "ONEHAND", "GIF / Stickers" to "GIF_OPEN"),
+            listOf("Traduire" to "TRANSLATE", "Scanner OCR" to "OCR"),
+            listOf("Langue suiv." to "LANG", "Annuler" to "UNDO")
+        )
+        val rows = if (toolsPage == 0) page0 else page1
+
+        for (row in rows) {
+            val line = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; weightSum = 2f }
+            for ((lbl, act) in row) {
+                val pill = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = makeRoundedBg(colors[1], alpha, 28f)
+                    setPadding(24, 22, 24, 22)
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        setMargins(8, 8, 8, 8)
+                    }
+                    setOnClickListener {
+                        feedback()
+                        when (act) {
+                            "HEIGHT" -> { heightScale = if (heightScale > 1.1f) 0.9f else heightScale + 0.12f; scheduleRebuild() }
+                            "FLOAT" -> { floatingMode = !floatingMode; scheduleRebuild() }
+                            "EDIT" -> { mode = "EDIT"; scheduleRebuild() }
+                            "ONEHAND" -> { oneHandMode = (oneHandMode + 1) % 3; scheduleRebuild() }
+                            "GIF_OPEN" -> { mode = "EMOJI"; emojiTab = "GIF"; scheduleRebuild() }
+                            "TRANSLATE" -> { mode = "TRANSLATE"; scheduleRebuild() }
+                            "LANG" -> (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).showInputMethodPicker()
+                            "UNDO" -> {
+                                val restored = lastDeletedText
+                                if (!restored.isNullOrEmpty()) {
+                                    currentInputConnection?.commitText(restored, 1)
+                                    lastDeletedText = null
+                                }
+                            }
+                            "SHARE" -> {
+                                val i = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_TEXT, "Découvre mon Clavier AGLC Cameroun Pro v2.1 !")
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                startActivity(Intent.createChooser(i, "Partager").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                            }
+                            "OCR" -> Toast.makeText(this@AglcKeyboardService, "Copie une image ou capture pour l'insérer via le presse-papiers !", Toast.LENGTH_SHORT).show()
+                            "SETTINGS" -> startActivity(Intent(this@AglcKeyboardService, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        }
+                    }
+                }
+                val icon = ImageView(this).apply {
+                    setImageDrawable(makeVectorIcon(act, colors[4]))
+                    layoutParams = LinearLayout.LayoutParams(44, 44).apply { setMargins(0, 0, 18, 0) }
+                }
+                val tv = TextView(this).apply {
+                    text = lbl
+                    textSize = 14f
+                    typeface = cleanFont
+                    setTextColor(colors[4])
+                }
+                pill.addView(icon)
+                pill.addView(tv)
+                line.addView(pill)
+            }
+            panel.addView(line)
+        }
+
+        val navRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        navRow.addView(makeSpecialKey("Page 1/2 (${toolsPage + 1})", 1f, colors, alpha, false) {
+            toolsPage = (toolsPage + 1) % 2; scheduleRebuild()
+        })
+        navRow.addView(makeSpecialKey("Privé: ${if (incognito) "ON" else "OFF"}", 1f, colors, alpha, incognito) {
+            incognito = !incognito; scheduleRebuild()
+        })
+        navRow.addView(makeSpecialKey("ABC", 1f, colors, alpha, true) { mode = "ALPHA"; scheduleRebuild() })
+        panel.addView(navRow)
+    }
+
+    private fun buildTranslatePanel(panel: LinearLayout, colors: IntArray, alpha: Int) {
+        val info = TextView(this).apply {
+            text = "Traduction en direct (FR → EN) du texte avant le curseur :"
+            textSize = 13f
+            typeface = cleanFont
+            setTextColor(colors[4])
+            setPadding(12, 12, 12, 12)
+        }
+        val resultView = TextView(this).apply {
+            text = "Appuie sur « Traduire maintenant »..."
+            textSize = 15f
+            typeface = cleanFont
+            setTextColor(colors[4])
+            background = makeRoundedBg(colors[1], alpha, 16f)
+            setPadding(20, 24, 20, 24)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                setMargins(8, 8, 8, 12)
+            }
+        }
+        panel.addView(info)
+        panel.addView(resultView)
+
+        val btnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        btnRow.addView(makeSpecialKey("Traduire (FR→EN)", 1.3f, colors, alpha, true) {
+            val src = currentInputConnection?.getTextBeforeCursor(200, 0)?.toString()?.trim() ?: ""
+            if (src.isEmpty()) return@makeSpecialKey
+            resultView.text = "Traduction en cours..."
+            ioExecutor.execute {
+                try {
+                    val q = URLEncoder.encode(src, "UTF-8")
+                    val json = URL("https://translated.net|en").readText()
+                    val translated = JSONObject(json).getJSONObject("responseData").getString("translatedText")
+                    handler.post {
+                        resultView.text = translated
+                        resultView.setOnClickListener {
+                            currentInputConnection?.deleteSurroundingText(src.length, 0)
+                            currentInputConnection?.commitText(translated, 1)
+                        }
+                    }
+                } catch (_: Exception) {
+                    handler.post { resultView.text = "Erreur réseau" }
+                }
+            }
+        })
+        btnRow.addView(makeSpecialKey("ABC", 0.7f, colors, alpha, false) { mode = "ALPHA"; scheduleRebuild() })
+        panel.addView(btnRow)
+    }
+
+    private fun buildTextEditPanel(panel: LinearLayout, colors: IntArray, alpha: Int) {
+        val r1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; weightSum = 3f }
+        r1.addView(makeSpecialKey("Tout sélect.", 1f, colors, alpha, false) { currentInputConnection?.performContextMenuAction(android.R.id.selectAll) })
+        r1.addView(makeSpecialKey("↑", 1f, colors, alpha, false) { sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_UP) })
+        r1.addView(makeSpecialKey("Copier", 1f, colors, alpha, false) { currentInputConnection?.performContextMenuAction(android.R.id.copy) })
+
+        val r2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; weightSum = 3f }
+        r2.addView(makeSpecialKey("←", 1f, colors, alpha, false) { sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_LEFT) })
+        r2.addView(makeSpecialKey("↓", 1f, colors, alpha, false) { sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_DOWN) })
+        r2.addView(makeSpecialKey("→", 1f, colors, alpha, false) { sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_RIGHT) })
+
+        val r3 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; weightSum = 3f }
+        r3.addView(makeSpecialKey("Couper", 1f, colors, alpha, false) { currentInputConnection?.performContextMenuAction(android.R.id.cut) })
+        r3.addView(makeSpecialKey("Coller", 1f, colors, alpha, false) { currentInputConnection?.performContextMenuAction(android.R.id.paste) })
+        r3.addView(makeSpecialKey("ABC", 1f, colors, alpha, true) { mode = "ALPHA"; scheduleRebuild() })
+
+        panel.addView(r1); panel.addView(r2); panel.addView(r3)
+    }
     

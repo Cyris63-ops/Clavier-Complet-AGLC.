@@ -455,3 +455,193 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
         mainPanel.addView(buildBottomRow(colors, alpha))
     }
     
+    private fun buildToolsPanel(colors: IntArray, alpha: Int) {
+        val grid = listOf(
+            listOf("😊 Emojis" to "EMOJI", "📋 Presse-papier" to "CLIP", "🔊 Lire texte" to "TTS"),
+            listOf("<I> Édition" to "EDIT", "✋ Une main" to "ONEHAND", "🕵️ Privé ${if (incognito) "ON" else "OFF"}" to "INCOG"),
+            listOf("📏 Taille" to "HEIGHT", "🎨 Thème/Photo" to "SETTINGS", "🌐 Clavier" to "LANG")
+        )
+        for (row in grid) {
+            val line = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; weightSum = 3f }
+            for ((lbl, act) in row) {
+                val btn = TextView(this).apply {
+                    text = lbl
+                    textSize = 13f
+                    gravity = Gravity.CENTER
+                    setTextColor(colors[4])
+                    background = makeRoundedBg(colors[1], alpha, 18f)
+                    setPadding(8, 28, 8, 28)
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        setMargins(6, 6, 6, 6)
+                    }
+                    setOnClickListener {
+                        feedback()
+                        when (act) {
+                            "EMOJI" -> { mode = "EMOJI"; rebuildKeyboard() }
+                            "CLIP" -> { mode = "CLIP"; rebuildKeyboard() }
+                            "EDIT" -> { mode = "EDIT"; rebuildKeyboard() }
+                            "TTS" -> speakCurrentText()
+                            "ONEHAND" -> { oneHandMode = (oneHandMode + 1) % 3; rebuildKeyboard() }
+                            "INCOG" -> { incognito = !incognito; rebuildKeyboard() }
+                            "HEIGHT" -> { heightScale = if (heightScale > 1.1f) 0.9f else heightScale + 0.12f; rebuildKeyboard() }
+                            "SETTINGS" -> {
+                                val i = Intent(this@AglcKeyboardService, MainActivity::class.java).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                startActivity(i)
+                            }
+                            "LANG" -> {
+                                val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+                                imm.showInputMethodPicker()
+                            }
+                        }
+                    }
+                }
+                line.addView(btn)
+            }
+            mainPanel.addView(line)
+        }
+        mainPanel.addView(makeSpecialKey("← Retour au clavier", 1f, colors, alpha, true) {
+            mode = "ALPHA"; rebuildKeyboard()
+        })
+    }
+
+    private fun buildEmojiPanel(colors: IntArray, alpha: Int) {
+        val scroll = ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 310)
+        }
+        val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+
+        if (emojiTab == "KAOMOJI") {
+            val kaomojis = listOf(
+                listOf("¯\\_(ツ)_/¯", "(╯°□°）╯︵ ┻━┻", "(づ｡◕‿‿◕｡)づ"),
+                listOf("(⌐■_■)", "ʕ•ᴥ•ʔ", "(ಥ﹏ಥ)"),
+                listOf("(ง'̀-'́)ง", "(｡♥‿♥｡)", "(¬_¬ )"),
+                listOf("ᕙ(⇀‸↼‶)ᕗ", "(☞ﾟヮﾟ)☞", "UwU")
+            )
+            for (row in kaomojis) {
+                val line = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; weightSum = 3f }
+                for (k in row) {
+                    line.addView(TextView(this).apply {
+                        text = k
+                        textSize = 14f
+                        gravity = Gravity.CENTER
+                        setTextColor(colors[4])
+                        background = makeRoundedBg(colors[1], alpha, 12f)
+                        setPadding(4, 18, 4, 18)
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                            setMargins(4, 4, 4, 4)
+                        }
+                        setOnClickListener { feedback(); commitChar(k) }
+                    })
+                }
+                content.addView(line)
+            }
+        } else if (emojiTab == "GIF") {
+            content.addView(TextView(this).apply {
+                text = "Les GIFs animés utilisent les serveurs Google.\nAppuie ci-dessous pour basculer sur Gboard envoyer ton GIF !"
+                textSize = 13f
+                gravity = Gravity.CENTER
+                setTextColor(colors[4])
+                setPadding(24, 30, 24, 20)
+            })
+            content.addView(makeSpecialKey("🌐 Ouvrir Gboard pour GIFs", 1f, colors, alpha, true) {
+                val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+                imm.showInputMethodPicker()
+            })
+        } else {
+            val emojis = listOf(
+                listOf("😀", "😂", "🤣", "😊", "😍", "🥰", "😎", "🤩", "🤔", "😅"),
+                listOf("😭", "😤", "😡", "🤯", "🥳", "😴", "🥺", "🙄", "😬", "🤫"),
+                listOf("🙏", "👏", "💪", "👍", "👎", "✌️", "🤝", "🫶", "🔥", "💯"),
+                listOf("❤️", "💛", "💚", "💙", "🖤", "🇨🇲", "✨", "🎉", "🎶", "⚽"),
+                listOf("🍍", "🍔", "🍕", "☕", "📚", "💻", "📱", "🚀", "👑", "💎")
+            )
+            for (row in emojis) {
+                val line = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; weightSum = 10f }
+                for (em in row) {
+                    line.addView(TextView(this).apply {
+                        text = em
+                        textSize = 21f
+                        gravity = Gravity.CENTER
+                        setPadding(2, 12, 2, 12)
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                        setOnClickListener { feedback(); commitChar(em) }
+                    })
+                }
+                content.addView(line)
+            }
+        }
+
+        scroll.addView(content)
+        mainPanel.addView(scroll)
+
+        val btm = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        btm.addView(makeSpecialKey("ABC", 1.2f, colors, alpha, false) { mode = "ALPHA"; rebuildKeyboard() })
+        btm.addView(makeSpecialKey("😊", 1f, colors, alpha, emojiTab == "EMOJI") { emojiTab = "EMOJI"; rebuildKeyboard() })
+        btm.addView(makeSpecialKey("GIF", 1f, colors, alpha, emojiTab == "GIF") { emojiTab = "GIF"; rebuildKeyboard() })
+        btm.addView(makeSpecialKey(":-)", 1f, colors, alpha, emojiTab == "KAOMOJI") { emojiTab = "KAOMOJI"; rebuildKeyboard() })
+        btm.addView(makeBackspaceKey(1.2f, colors, alpha))
+        mainPanel.addView(btm)
+    }
+
+    private fun buildClipboardPanel(colors: IntArray, alpha: Int) {
+        val scroll = ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 320)
+        }
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        if (clipHistory.isEmpty()) {
+            list.addView(TextView(this).apply {
+                text = "Presse-papiers vide. Copie un texte pour le voir ici !"
+                setTextColor(colors[4])
+                setPadding(20, 40, 20, 40)
+            })
+        } else {
+            for (item in clipHistory) {
+                list.addView(TextView(this).apply {
+                    text = item
+                    maxLines = 2
+                    setTextColor(colors[4])
+                    background = makeRoundedBg(colors[1], alpha, 14f)
+                    setPadding(20, 16, 20, 16)
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        setMargins(6, 6, 6, 6)
+                    }
+                    setOnClickListener { feedback(); commitChar(item) }
+                })
+            }
+        }
+        scroll.addView(list)
+        mainPanel.addView(scroll)
+        mainPanel.addView(makeSpecialKey("← Retour au clavier", 1f, colors, alpha, true) { mode = "ALPHA"; rebuildKeyboard() })
+    }
+
+    private fun buildTextEditPanel(colors: IntArray, alpha: Int) {
+        val r1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; weightSum = 3f }
+        r1.addView(makeSpecialKey("Tout sélect.", 1f, colors, alpha, false) {
+            currentInputConnection?.performContextMenuAction(android.R.id.selectAll)
+        })
+        r1.addView(makeSpecialKey("↑ Haut", 1f, colors, alpha, false) { sendDownUpKeyEvents(android.view.KeyEvent.KEYCODE_DPAD_UP) })
+        r1.addView(makeSpecialKey("Copier", 1f, colors, alpha, false) {
+            currentInputConnection?.performContextMenuAction(android.R.id.copy)
+        })
+
+        val r2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; weightSum = 3f }
+        r2.addView(makeSpecialKey("← Gauche", 1f, colors, alpha, false) { sendDownUpKeyEvents(android.view.KeyEvent.KEYCODE_DPAD_LEFT) })
+        r2.addView(makeSpecialKey("↓ Bas", 1f, colors, alpha, false) { sendDownUpKeyEvents(android.view.KeyEvent.KEYCODE_DPAD_DOWN) })
+        r2.addView(makeSpecialKey("Droite →", 1f, colors, alpha, false) { sendDownUpKeyEvents(android.view.KeyEvent.KEYCODE_DPAD_RIGHT) })
+
+        val r3 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; weightSum = 3f }
+        r3.addView(makeSpecialKey("Couper", 1f, colors, alpha, false) {
+            currentInputConnection?.performContextMenuAction(android.R.id.cut)
+        })
+        r3.addView(makeSpecialKey("Coller", 1f, colors, alpha, false) {
+            currentInputConnection?.performContextMenuAction(android.R.id.paste)
+        })
+        r3.addView(makeSpecialKey("ABC", 1f, colors, alpha, true) { mode = "ALPHA"; rebuildKeyboard() })
+
+        mainPanel.addView(r1)
+        mainPanel.addView(r2)
+        mainPanel.addView(r3)
+    }
+    

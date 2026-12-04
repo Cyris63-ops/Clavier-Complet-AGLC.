@@ -714,4 +714,207 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
 
         panel.addView(r1); panel.addView(r2); panel.addView(r3)
     }
+        private fun buildEmojiPanel(panel: LinearLayout, colors: IntArray, alpha: Int) {
+        val box = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 420)
+        }
+
+        when (emojiTab) {
+            "EMOJI" -> {
+                try {
+                    val picker = EmojiPickerView(this).apply {
+                        emojiGridColumns = 9
+                        setOnEmojiPickedListener { item ->
+                            feedback()
+                            commitChar(item.emoji)
+                        }
+                    }
+                    box.addView(picker)
+                } catch (_: Exception) {
+                    box.addView(TextView(this).apply {
+                        text = "Sélecteur Emoji2 prêt"
+                        setTextColor(colors[4])
+                        gravity = Gravity.CENTER
+                    })
+                }
+            }
+            "KAOMOJI" -> {
+                val scroll = ScrollView(this)
+                val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                val kaomojis = listOf(
+                    listOf("¯\\_(ツ)_/¯", "(╯°□°）╯︵ ┻━┻", "(づ｡◕‿‿◕｡)づ"),
+                    listOf("(⌐■_■)", "ʕ•ᴥ•ʔ", "(ಥ﹏ಥ)"),
+                    listOf("(ง'̀-'́)ง", "(｡♥‿♥｡)", "(¬_¬ )"),
+                    listOf("ᕙ(⇀‸↼‶)ᕗ", "(☞ﾟヮﾟ)☞", "UwU")
+                )
+                for (row in kaomojis) {
+                    val line = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; weightSum = 3f }
+                    for (k in row) {
+                        line.addView(TextView(this).apply {
+                            text = k; textSize = 13f; typeface = cleanFont; gravity = Gravity.CENTER
+                            setTextColor(colors[4]); background = makeRoundedBg(colors[1], alpha, 14f)
+                            setPadding(4, 22, 4, 22)
+                            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(4, 4, 4, 4) }
+                            setOnClickListener { feedback(); commitChar(k) }
+                        })
+                    }
+                    list.addView(line)
+                }
+                scroll.addView(list)
+                box.addView(scroll)
+            }
+            "GIF", "STICKER" -> {
+                val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(12, 8, 12, 8) }
+                val searchRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                val qInput = EditText(this).apply {
+                    hint = if (emojiTab == "GIF") "Rechercher un GIF..." else "Rechercher un Sticker..."
+                    setTextColor(colors[4]); setHintTextColor(Color.GRAY); textSize = 13f
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                }
+                val resScroll = ScrollView(this)
+                val resList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                resScroll.addView(resList)
+
+                val goBtn = makeSpecialKey("OK", 0.3f, colors, alpha, true) {
+                    val apiKey = prefs.getString("giphy_api_key", "") ?: ""
+                    if (apiKey.isBlank()) {
+                        resList.removeAllViews()
+                        resList.addView(TextView(this).apply {
+                            text = "Ajoute ta clé API Giphy gratuite dans Paramètres !"
+                            setTextColor(colors[4]); setPadding(12, 20, 12, 20)
+                        })
+                        return@makeSpecialKey
+                    }
+                    val term = qInput.text.toString().trim().ifEmpty { "trending" }
+                    val endpoint = if (emojiTab == "GIF") "gifs" else "stickers"
+                    resList.removeAllViews()
+                    resList.addView(TextView(this).apply { text = "Chargement..."; setTextColor(colors[4]) })
+                    ioExecutor.execute {
+                        try {
+                            val enc = URLEncoder.encode(term, "UTF-8")
+                            val url = if (term == "trending")
+                                "https://giphy.com"
+                            else
+                                "https://giphy.com"
+                            val arr = JSONObject(URL(url).readText()).getJSONArray("data")
+                            handler.post {
+                                resList.removeAllViews()
+                                for (i in 0 until arr.length()) {
+                                    val obj = arr.getJSONObject(i)
+                                    val title = obj.optString("title", "Animation #${i + 1}")
+                                    val gifUrl = obj.getJSONObject("images").getJSONObject("fixed_height").getString("url")
+                                    resList.addView(TextView(this).apply {
+                                        text = "▶ $title"
+                                        textSize = 13f; setTextColor(colors[4])
+                                        background = makeRoundedBg(colors[1], alpha, 14f)
+                                        setPadding(16, 16, 16, 16)
+                                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(0, 4, 0, 4) }
+                                        setOnClickListener { feedback(); commitChar("$gifUrl ") }
+                                    })
+                                }
+                            }
+                        } catch (_: Exception) {
+                            handler.post { resList.removeAllViews(); resList.addView(TextView(this).apply { text = "Erreur réseau Giphy"; setTextColor(colors[4]) }) }
+                        }
+                    }
+                }
+                searchRow.addView(qInput); searchRow.addView(goBtn)
+                col.addView(searchRow); col.addView(resScroll)
+                box.addView(col)
+            }
+        }
+        panel.addView(box)
+
+        val btm = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        btm.addView(makeSpecialKey("ABC", 1.1f, colors, alpha, false) { mode = "ALPHA"; scheduleRebuild() })
+        btm.addView(makeSpecialKey("😊", 1f, colors, alpha, emojiTab == "EMOJI") { emojiTab = "EMOJI"; scheduleRebuild() })
+        btm.addView(makeSpecialKey("GIF", 1f, colors, alpha, emojiTab == "GIF") { emojiTab = "GIF"; scheduleRebuild() })
+        btm.addView(makeSpecialKey("🖼️", 1f, colors, alpha, emojiTab == "STICKER") { emojiTab = "STICKER"; scheduleRebuild() })
+        btm.addView(makeSpecialKey(":-)", 1f, colors, alpha, emojiTab == "KAOMOJI") { emojiTab = "KAOMOJI"; scheduleRebuild() })
+        btm.addView(makeBackspaceKey(1.1f, colors, alpha))
+        panel.addView(btm)
+        }
+            private fun buildClipboardPanel(panel: LinearLayout, colors: IntArray, alpha: Int) {
+        purgeExpiredClips()
+        val scroll = ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 380)
+        }
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        if (clipHistory.isEmpty()) {
+            list.addView(TextView(this).apply {
+                text = "Presse-papiers vide. Copie du texte ou une image, ou prends une capture d'écran !"
+                textSize = 13f; typeface = cleanFont; setTextColor(colors[4]); setPadding(20, 40, 20, 40)
+            })
+        } else {
+            for (entry in clipHistory.toList()) {
+                val card = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = makeRoundedBg(colors[1], alpha, 16f)
+                    setPadding(16, 12, 12, 12)
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        setMargins(6, 5, 6, 5)
+                    }
+                }
+                if (entry.imageUri != null) {
+                    val thumb = ImageView(this).apply {
+                        layoutParams = LinearLayout.LayoutParams(90, 90).apply { setMargins(0, 0, 14, 0) }
+                        scaleType = ImageView.ScaleType.CENTER_CROP
+                        try { setImageURI(Uri.parse(entry.imageUri)) } catch (_: Exception) {}
+                        setOnClickListener { feedback(); pasteClipEntry(entry) }
+                    }
+                    card.addView(thumb)
+                }
+                val contentTv = TextView(this).apply {
+                    text = if (entry.imageUri != null) (if (entry.pinned) "📌 Image épinglée" else "Image / Capture") else ((if (entry.pinned) "📌 " else "") + entry.text)
+                    maxLines = 2; textSize = 13f; typeface = cleanFont; setTextColor(colors[4])
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    setOnClickListener { feedback(); pasteClipEntry(entry) }
+                }
+                val pinBtn = TextView(this).apply {
+                    text = if (entry.pinned) "Dépingler" else "Épingler"
+                    textSize = 11f; setTextColor(Color.parseColor("#8AB4F8")); setPadding(12, 8, 12, 8)
+                    setOnClickListener {
+                        feedback()
+                        entry.pinned = !entry.pinned
+                        scheduleRebuild()
+                    }
+                }
+                val delBtn = TextView(this).apply {
+                    text = "✕"
+                    textSize = 14f; setTextColor(Color.parseColor("#F28B82")); setPadding(12, 8, 8, 8)
+                    setOnClickListener {
+                        feedback()
+                        clipHistory.remove(entry)
+                        scheduleRebuild()
+                    }
+                }
+                card.addView(contentTv)
+                card.addView(pinBtn)
+                card.addView(delBtn)
+                list.addView(card)
+            }
+        }
+        scroll.addView(list)
+        panel.addView(scroll)
+        panel.addView(makeSpecialKey("ABC", 1f, colors, alpha, true) { mode = "ALPHA"; scheduleRebuild() })
+    }
+
+    private fun pasteClipEntry(entry: ClipEntry) {
+        val ic = currentInputConnection ?: return
+        if (entry.text != null) {
+            ic.commitText(entry.text, 1)
+        } else if (entry.imageUri != null) {
+            try {
+                val uri = Uri.parse(entry.imageUri)
+                val info = InputContentInfo(uri, ClipDescription("Image", arrayOf("image/png", "image/jpeg")), null)
+                val ok = ic.commitContent(info, 1, null)
+                if (!ok) {
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newUri(contentResolver, "Image", uri))
+                    ic.performContextMenuAction(android.R.id.paste)
+                }
+            } catch (_: Exception) {}
+        }
+    }
     

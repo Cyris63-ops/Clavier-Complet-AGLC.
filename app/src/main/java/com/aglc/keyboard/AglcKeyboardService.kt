@@ -210,4 +210,78 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
             rebuildKeyboardNow()
         }
     }
+        private fun getThemeColors(): IntArray {
+        return when (prefs.getString("theme", "gboard")) {
+            "dark" -> intArrayOf(
+                Color.parseColor("#0D0E12"),
+                Color.parseColor("#1E2028"),
+                Color.parseColor("#16181F"),
+                Color.parseColor("#007A5E"),
+                Color.parseColor("#F1F3F4")
+            )
+            "cameroon" -> intArrayOf(
+                Color.parseColor("#0F1D18"),
+                Color.parseColor("#1A332A"),
+                Color.parseColor("#13261F"),
+                Color.parseColor("#007A5E"),
+                Color.parseColor("#FCD116")
+            )
+            "light" -> intArrayOf(
+                Color.parseColor("#ECEFF1"),
+                Color.parseColor("#FFFFFF"),
+                Color.parseColor("#DCE2E6"),
+                Color.parseColor("#1A73E8"),
+                Color.parseColor("#202124")
+            )
+            else -> intArrayOf(
+                Color.parseColor("#1B1B1F"),
+                Color.parseColor("#2E3038"),
+                Color.parseColor("#23252C"),
+                Color.parseColor("#4C8DF6"),
+                Color.parseColor("#E3E3E3")
+            )
+        }
+    }
+
+    private fun applyBackgroundAndAlpha() {
+        val colors = getThemeColors()
+        val wallStr = prefs.getString("wallpaper_uri", null)
+        if (!wallStr.isNullOrEmpty()) {
+            try {
+                val uri = Uri.parse(wallStr)
+                contentResolver.openInputStream(uri)?.use { stream ->
+                    val bmp = BitmapFactory.decodeStream(stream)
+                    if (bmp != null) {
+                        rootContainer.background = BitmapDrawable(resources, bmp)
+                        return
+                    }
+                }
+            } catch (_: Exception) {}
+        }
+        rootContainer.setBackgroundColor(colors[0])
+    }
+
+    private fun feedback() {
+        try {
+            if (prefs.getBoolean("haptic_enabled", true)) {
+                val ms = prefs.getInt("haptic_ms", 16).toLong()
+                val vib = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    (getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager).defaultVibrator
+                } else {
+                    @Suppress("DEPRECATION")
+                    getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    vib.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE))
+                } else {
+                    @Suppress("DEPRECATION")
+                    vib.vibrate(ms)
+                }
+            }
+            if (prefs.getBoolean("sound_enabled", false)) {
+                val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                am.playSoundEffect(AudioManager.FX_KEY_CLICK, 0.5f)
+            }
+        } catch (_: Exception) {}
+    }
     

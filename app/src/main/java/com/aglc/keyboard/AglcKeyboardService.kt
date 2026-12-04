@@ -284,4 +284,172 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
             }
         } catch (_: Exception) {}
     }
-    
+        private fun rebuildKeyboardNow() {
+        if (!::rootContainer.isInitialized) return
+        rootContainer.removeAllViews()
+        applyBackgroundAndAlpha()
+
+        val colors = getThemeColors()
+        val alpha = if (!prefs.getString("wallpaper_uri", null).isNullOrEmpty()) {
+            prefs.getInt("key_alpha", 215)
+        } else 255
+
+        val topBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(8, 8, 8, 4)
+        }
+        topBar.addView(makeVectorButton("GRID", colors[4]) {
+            mode = if (mode == "TOOLS") "ALPHA" else "TOOLS"
+            scheduleRebuild()
+        })
+
+        val banner = quickBannerClip
+        if (banner != null) {
+            val pill = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = makeRoundedBg(colors[2], alpha, 20f)
+                setPadding(16, 8, 12, 8)
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    setMargins(6, 0, 6, 0)
+                }
+            }
+            val lbl = TextView(this).apply {
+                text = if (banner.imageUri != null) "Insérer la capture / image" else (banner.text ?: "")
+                textSize = 13f
+                typeface = cleanFont
+                maxLines = 1
+                setTextColor(colors[4])
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                setOnClickListener {
+                    feedback()
+                    pasteClipEntry(banner)
+                    quickBannerClip = null
+                    scheduleRebuild()
+                }
+            }
+            val closeBtn = TextView(this).apply {
+                text = "✕"
+                textSize = 13f
+                setTextColor(Color.parseColor("#9AA0A6"))
+                setPadding(14, 4, 8, 4)
+                setOnClickListener {
+                    quickBannerClip = null
+                    scheduleRebuild()
+                }
+            }
+            pill.addView(lbl)
+            pill.addView(closeBtn)
+            topBar.addView(pill)
+        } else {
+            val suggestRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                weightSum = 3f
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            val suggestions = computeSuggestions()
+            for (i in 0 until 3) {
+                val word = suggestions.getOrNull(i) ?: ""
+                val tv = TextView(this).apply {
+                    text = word
+                    textSize = 14f
+                    typeface = cleanFont
+                    maxLines = 1
+                    gravity = Gravity.CENTER
+                    setTextColor(colors[4])
+                    setPadding(6, 12, 6, 12)
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    setOnClickListener {
+                        if (word.isNotEmpty()) {
+                            feedback()
+                            acceptSuggestion(word)
+                        }
+                    }
+                }
+                suggestRow.addView(tv)
+            }
+            topBar.addView(suggestRow)
+        }
+
+        topBar.addView(makeVectorButton("CLIP", colors[4]) {
+            mode = if (mode == "CLIP") "ALPHA" else "CLIP"
+            scheduleRebuild()
+        })
+        topBar.addView(makeVectorButton(if (isListening) "MIC_ON" else "MIC", if (isListening) Color.RED else colors[4]) {
+            toggleVoiceInput()
+        })
+        rootContainer.addView(topBar)
+
+        val diacriticBar = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            setPadding(8, 2, 8, 6)
+        }
+        val diaRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val diacritics = listOf(
+            "◌̧" to "\u0327", "◌́" to "\u0301", "◌̀" to "\u0300",
+            "◌̂" to "\u0302", "◌̌" to "\u030C", "◌̄" to "\u0304",
+            "◌̈" to "\u0308", "ʔ" to "ʔ", "⌫́" to "STRIP_ACCENT"
+        )
+        for ((label, code) in diacritics) {
+            val chip = TextView(this).apply {
+                text = label
+                textSize = 17f
+                typeface = cleanFont
+                gravity = Gravity.CENTER
+                setTextColor(colors[4])
+                background = makeRoundedBg(colors[2], alpha, 14f)
+                setPadding(24, 9, 24, 9)
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { setMargins(4, 0, 4, 0) }
+                setOnClickListener {
+                    feedback()
+                    when (code) {
+                        "STRIP_ACCENT" -> stripLastDiacritic()
+                        "ʔ" -> commitChar("ʔ")
+                        else -> applyCombining(code)
+                    }
+                }
+            }
+            diaRow.addView(chip)
+        }
+        diacriticBar.addView(diaRow)
+        rootContainer.addView(diacriticBar)
+
+        val wrapper = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            val pad = if (floatingMode) 48 else 0
+            setPadding(pad, 0, pad, 0)
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+        if (oneHandMode == 1) wrapper.addView(makeOneHandSideBar(colors, true))
+
+        val mainPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(6, 4, 6, 12)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+
+        when (mode) {
+            "ALPHA" -> buildAlphaLayout(mainPanel, colors, alpha)
+            "NUM" -> buildNumLayout(mainPanel, colors, alpha)
+            "NUMPAD" -> buildNumpadLayout(mainPanel, colors, alpha)
+            "SYM" -> buildSymLayout(mainPanel, colors, alpha)
+            "AGLC" -> buildAglcLayout(mainPanel, colors, alpha)
+            "TOOLS" -> buildToolsPanel(mainPanel, colors, alpha)
+            "EMOJI" -> buildEmojiPanel(mainPanel, colors, alpha)
+            "CLIP" -> buildClipboardPanel(mainPanel, colors, alpha)
+            "EDIT" -> buildTextEditPanel(mainPanel, colors, alpha)
+            "TRANSLATE" -> buildTranslatePanel(mainPanel, colors, alpha)
+        }
+
+        wrapper.addView(mainPanel)
+        if (oneHandMode == 2) wrapper.addView(makeOneHandSideBar(colors, false))
+        rootContainer.addView(wrapper)
+        }
+        

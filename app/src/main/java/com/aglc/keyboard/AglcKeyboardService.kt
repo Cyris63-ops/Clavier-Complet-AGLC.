@@ -452,4 +452,118 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
         if (oneHandMode == 2) wrapper.addView(makeOneHandSideBar(colors, false))
         rootContainer.addView(wrapper)
         }
-        
+            private fun buildAlphaLayout(panel: LinearLayout, colors: IntArray, alpha: Int) {
+        val r1 = listOf(
+            "a" to "1", "z" to "2", "e" to "3", "r" to "4", "t" to "5",
+            "y" to "6", "u" to "7", "i" to "8", "o" to "9", "p" to "0",
+            "ɛ" to "ɛɛ", "'" to "\""
+        )
+        val r2 = listOf(
+            "q" to "@", "s" to "#", "d" to "$", "f" to "_", "g" to "&",
+            "h" to "-", "j" to "+", "k" to "(", "l" to ")", "m" to "/",
+            "ə" to "əə", "ɔ" to "ɔɔ"
+        )
+        val r3 = listOf(
+            "w" to "*", "x" to "!", "c" to "ç", "v" to ":", "b" to ";",
+            "n" to "?", "ŋ" to "ɲ", "ɓ" to "ɗ", "ɤ" to "ø"
+        )
+        panel.addView(buildKeyRow(r1, colors, alpha))
+        panel.addView(buildKeyRow(r2, colors, alpha))
+
+        val row3View = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        val shiftLabel = when (shiftState) { 2 -> "⇪"; 1 -> "⬆"; else -> "⇧" }
+        row3View.addView(makeSpecialKey(shiftLabel, 1.35f, colors, alpha, shiftState > 0) {
+            shiftState = (shiftState + 1) % 3
+            scheduleRebuild()
+        })
+        for ((ch, sub) in r3) {
+            val disp = if (shiftState > 0) ch.uppercase() else ch
+            val subDisp = if (shiftState > 0) sub.uppercase() else sub
+            row3View.addView(makeCharKey(disp, subDisp, 1f, colors, alpha))
+        }
+        row3View.addView(makeBackspaceKey(1.35f, colors, alpha))
+        panel.addView(row3View)
+        panel.addView(buildBottomRow(colors, alpha))
+    }
+
+    private fun buildNumLayout(panel: LinearLayout, colors: IntArray, alpha: Int) {
+        val r1 = listOf("1" to "¹", "2" to "²", "3" to "³", "4" to "⁴", "5" to "⁵", "6" to "⁶", "7" to "⁷", "8" to "⁸", "9" to "⁹", "0" to "⁰")
+        val r2 = listOf("@" to "", "#" to "№", "$" to "€", "_" to "—", "&" to "", "-" to "–", "+" to "±", "(" to "[", ")" to "]", "/" to "\\")
+        panel.addView(buildKeyRow(r1, colors, alpha))
+        panel.addView(buildKeyRow(r2, colors, alpha))
+
+        val r3View = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        r3View.addView(makeSpecialKey("=\\<", 1.4f, colors, alpha, false) { mode = "SYM"; scheduleRebuild() })
+        for (ch in listOf("*", "\"", "'", ":", ";", "!", "?")) panel.addView(makeCharKey(ch, "", 1f, colors, alpha))
+        r3View.addView(makeBackspaceKey(1.4f, colors, alpha))
+        panel.addView(r3View)
+        panel.addView(buildBottomRow(colors, alpha, isNum = true))
+    }
+
+    private fun buildSymLayout(panel: LinearLayout, colors: IntArray, alpha: Int) {
+        val r1 = listOf("~" to "", "`" to "", "|" to "", "•" to "", "√" to "", "π" to "", "÷" to "", "×" to "", "§" to "", "∆" to "")
+        val r2 = listOf("£" to "", "¢" to "", "€" to "", "¥" to "", "^" to "", "°" to "", "=" to "≠", "{" to "", "}" to "", "\\" to "")
+        panel.addView(buildKeyRow(r1, colors, alpha))
+        panel.addView(buildKeyRow(r2, colors, alpha))
+
+        val r3View = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        r3View.addView(makeSpecialKey("?123", 1.4f, colors, alpha, false) { mode = "NUM"; scheduleRebuild() })
+        for (ch in listOf("%", "©", "®", "™", "✓", "[", "]")) r3View.addView(makeCharKey(ch, "", 1f, colors, alpha))
+        r3View.addView(makeBackspaceKey(1.4f, colors, alpha))
+        panel.addView(r3View)
+        panel.addView(buildBottomRow(colors, alpha, isNum = true))
+    }
+
+    private fun buildNumpadLayout(panel: LinearLayout, colors: IntArray, alpha: Int) {
+        val rows = listOf(
+            listOf("+" to 0.9f, "1" to 1.3f, "2" to 1.3f, "3" to 1.3f, "%" to 0.9f),
+            listOf("-" to 0.9f, "4" to 1.3f, "5" to 1.3f, "6" to 1.3f, "␣" to 0.9f),
+            listOf("*" to 0.9f, "7" to 1.3f, "8" to 1.3f, "9" to 1.3f, "⌫" to 0.9f)
+        )
+        for (row in rows) {
+            val line = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            for ((lbl, w) in row) {
+                when (lbl) {
+                    "␣" -> line.addView(makeSpecialKey("␣", w, colors, alpha, false) { commitChar(" ") })
+                    "⌫" -> line.addView(makeBackspaceKey(w, colors, alpha))
+                    else -> line.addView(makeCharKey(lbl, "", w, colors, alpha))
+                }
+            }
+            panel.addView(line)
+        }
+        val btm = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        btm.addView(makeSpecialKey("ABC", 1.1f, colors, alpha, false) { mode = "ALPHA"; scheduleRebuild() })
+        btm.addView(makeCharKey(",", "", 0.9f, colors, alpha))
+        btm.addView(makeSpecialKey("!?#", 1.1f, colors, alpha, false) { mode = "NUM"; scheduleRebuild() })
+        btm.addView(makeCharKey("0", "", 1.5f, colors, alpha))
+        btm.addView(makeCharKey("=", "", 0.9f, colors, alpha))
+        btm.addView(makeCharKey(".", "", 0.9f, colors, alpha))
+        btm.addView(makeSpecialKey("⏎", 1.2f, colors, alpha, true) { sendEnter() })
+        panel.addView(btm)
+    }
+
+    private fun buildAglcLayout(panel: LinearLayout, colors: IntArray, alpha: Int) {
+        val r1 = listOf("ə" to "əə", "ɛ" to "ɛɛ", "ø" to "øø", "ɔ" to "ɔɔ", "ɤ" to "ɤɤ", "ɨ" to "ɨɨ", "ʉ" to "ʉʉ", "ɑ" to "ɑɑ", "æ" to "œ", "ʔ" to "'")
+        val r2 = listOf("ɓ" to "Ƃ", "ɗ" to "Ɗ", "ŋ" to "Ŋ", "ɲ" to "Ɲ", "ɣ" to "Ɣ", "ƴ" to "Ƴ", "ʃ" to "Ʃ", "ʒ" to "Ʒ", "ʋ" to "Ʋ", "ɽ" to "Ɽ")
+        val r3 = listOf("ø̧" to "ǿ̧", "ɤ̧" to "ɤ̧́", "ə̧" to "ə̧́", "ɔ̧" to "ɔ̧́", "ɛ̧" to "ɛ̧́", "ɨ̧" to "ɨ̧́", "ʉ̧" to "ʉ̧́", "ɑ̧" to "ɑ̧́")
+        panel.addView(buildKeyRow(r1, colors, alpha))
+        panel.addView(buildKeyRow(r2, colors, alpha))
+
+        val r3View = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val shiftLabel = when (shiftState) { 2 -> "⇪"; 1 -> "⬆"; else -> "⇧" }
+        r3View.addView(makeSpecialKey(shiftLabel, 1.3f, colors, alpha, shiftState > 0) {
+            shiftState = (shiftState + 1) % 3
+            scheduleRebuild()
+        })
+        for ((ch, sub) in r3) {
+            val disp = if (shiftState > 0) ch.uppercase() else ch
+            r3View.addView(makeCharKey(disp, sub, 1f, colors, alpha))
+        }
+        r3View.addView(makeBackspaceKey(1.3f, colors, alpha))
+        panel.addView(r3View)
+        panel.addView(buildBottomRow(colors, alpha))
+    }
+    

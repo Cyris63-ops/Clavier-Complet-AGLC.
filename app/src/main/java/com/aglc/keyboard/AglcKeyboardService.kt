@@ -917,4 +917,139 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
             } catch (_: Exception) {}
         }
     }
+        private fun buildKeyRow(keys: List<Pair<String, String>>, colors: IntArray, alpha: Int): LinearLayout {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        for ((ch, sub) in keys) {
+            val disp = if (shiftState > 0 && ch.length == 1 && ch[0].isLetter()) ch.uppercase() else ch
+            val subDisp = if (shiftState > 0 && sub.isNotEmpty() && sub[0].isLetter()) sub.uppercase() else sub
+            row.addView(makeCharKey(disp, subDisp, 1f, colors, alpha))
+        }
+        return row
+    }
+
+    private fun buildBottomRow(colors: IntArray, alpha: Int, isNum: Boolean = false): LinearLayout {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        if (isNum) {
+            row.addView(makeSpecialKey("ABC", 1.3f, colors, alpha, false) { mode = "ALPHA"; scheduleRebuild() })
+            row.addView(makeSpecialKey("1234", 1.2f, colors, alpha, false) { mode = "NUMPAD"; scheduleRebuild() })
+        } else {
+            row.addView(makeSpecialKey("?123", 1.3f, colors, alpha, false) { mode = "NUM"; scheduleRebuild() })
+            row.addView(makeSpecialKey("AGLC", 1.3f, colors, alpha, mode == "AGLC") {
+                mode = if (mode == "AGLC") "ALPHA" else "AGLC"
+                scheduleRebuild()
+            })
+        }
+        row.addView(makeCharKey(",", "", 0.85f, colors, alpha))
+        row.addView(makeSpecialKey("😊", 0.9f, colors, alpha, false) { mode = "EMOJI"; scheduleRebuild() })
+        row.addView(makeSpaceKey(3.2f, colors, alpha))
+        row.addView(makeCharKey(".", "", 0.85f, colors, alpha))
+        row.addView(makeSpecialKey("⏎", 1.3f, colors, alpha, true) { sendEnter() })
+        return row
+    }
+
+    private fun makeCharKey(label: String, subLabel: String, weight: Float, colors: IntArray, alpha: Int): View {
+        val frame = FrameLayout(this).apply {
+            background = makeRoundedBg(colors[1], alpha, 14f)
+            layoutParams = LinearLayout.LayoutParams(0, (124 * heightScale).toInt(), weight).apply {
+                setMargins(3, 4, 3, 4)
+            }
+        }
+        val mainTv = TextView(this).apply {
+            text = label
+            textSize = if (label.length > 1) 15f else 20f
+            typeface = lightFont
+            setTextColor(colors[4])
+            gravity = Gravity.CENTER
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        }
+        frame.addView(mainTv)
+
+        if (subLabel.isNotEmpty()) {
+            val subTv = TextView(this).apply {
+                text = subLabel
+                textSize = 9.5f
+                typeface = cleanFont
+                setTextColor(Color.parseColor("#9AA0A6"))
+                gravity = Gravity.TOP or Gravity.END
+                setPadding(0, 3, 6, 0)
+                layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            }
+            frame.addView(subTv)
+        }
+
+        frame.setOnClickListener { feedback(); commitChar(label) }
+        if (subLabel.isNotEmpty()) {
+            frame.setOnLongClickListener { feedback(); commitChar(subLabel); true }
+        }
+        return frame
+    }
+
+    private fun makeSpecialKey(label: String, weight: Float, colors: IntArray, alpha: Int, accent: Boolean, onClick: () -> Unit): TextView {
+        return TextView(this).apply {
+            text = label
+            textSize = if (label.length > 2) 13f else 17f
+            typeface = cleanFont
+            setTextColor(colors[4])
+            gravity = Gravity.CENTER
+            background = makeRoundedBg(if (accent) colors[3] else colors[2], alpha, 14f)
+            layoutParams = LinearLayout.LayoutParams(0, (124 * heightScale).toInt(), weight).apply {
+                setMargins(3, 4, 3, 4)
+            }
+            setOnClickListener { feedback(); onClick() }
+        }
+    }
+
+    private fun makeVectorButton(type: String, tintColor: Int, onClick: () -> Unit): ImageView {
+        return ImageView(this).apply {
+            setImageDrawable(makeVectorIcon(type, tintColor))
+            setPadding(18, 12, 18, 12)
+            layoutParams = LinearLayout.LayoutParams(82, 74)
+            setOnClickListener { feedback(); onClick() }
+        }
+    }
+
+    private fun makeVectorIcon(type: String, color: Int): Drawable {
+        return object : Drawable() {
+            private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                this.color = color
+                style = Paint.Style.STROKE
+                strokeWidth = 3.2f
+                strokeCap = Paint.Cap.ROUND
+                strokeJoin = Paint.Join.ROUND
+            }
+            override fun draw(c: Canvas) {
+                val cx = bounds.width() / 2f
+                val cy = bounds.height() / 2f
+                when (type) {
+                    "GRID" -> {
+                        val r = 6f
+                        c.drawRect(cx - 13, cy - 13, cx - 13 + r * 2, cy - 13 + r * 2, p)
+                        c.drawRect(cx + 2, cy - 13, cx + 2 + r * 2, cy - 13 + r * 2, p)
+                        c.drawRect(cx - 13, cy + 2, cx - 13 + r * 2, cy + 2 + r * 2, p)
+                        c.drawRect(cx + 2, cy + 2, cx + 2 + r * 2, cy + 2 + r * 2, p)
+                    }
+                    "CLIP" -> {
+                        c.drawRect(cx - 11, cy - 13, cx + 11, cy + 14, p)
+                        c.drawRect(cx - 5, cy - 17, cx + 5, cy - 11, p)
+                    }
+                    "MIC", "MIC_ON" -> {
+                        c.drawRoundRect(cx - 6, cy - 15, cx + 6, cy + 3, 6f, 6f, p)
+                        c.drawArc(cx - 12, cy - 8, cx + 12, cy + 10, 0f, 180f, false, p)
+                        c.drawLine(cx, cy + 10, cx, cy + 17, p)
+                    }
+                    else -> c.drawCircle(cx, cy, 12f, p)
+                }
+            }
+            override fun setAlpha(a: Int) { p.alpha = a }
+            override fun setColorFilter(cf: ColorFilter?) { p.colorFilter = cf }
+            @Deprecated("Deprecated")
+            override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+        }
+    }
     

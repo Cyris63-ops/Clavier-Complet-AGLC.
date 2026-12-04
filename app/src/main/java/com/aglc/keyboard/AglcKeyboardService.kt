@@ -644,4 +644,81 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
         mainPanel.addView(r2)
         mainPanel.addView(r3)
     }
+        private fun buildKeyRow(keys: List<Pair<String, String>>, colors: IntArray, alpha: Int): LinearLayout {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        for ((ch, sub) in keys) {
+            val disp = if (shiftState > 0 && ch.length == 1 && ch[0].isLetter()) ch.uppercase() else ch
+            val subDisp = if (shiftState > 0 && sub.isNotEmpty() && sub[0].isLetter()) sub.uppercase() else sub
+            row.addView(makeCharKey(disp, subDisp, 1f, colors, alpha))
+        }
+        return row
+    }
+
+    private fun buildBottomRow(colors: IntArray, alpha: Int, isNum: Boolean = false): LinearLayout {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        if (isNum) {
+            row.addView(makeSpecialKey("ABC", 1.3f, colors, alpha, false) { mode = "ALPHA"; rebuildKeyboard() })
+            row.addView(makeSpecialKey("1234", 1.2f, colors, alpha, false) { mode = "NUMPAD"; rebuildKeyboard() })
+        } else {
+            row.addView(makeSpecialKey("?123", 1.3f, colors, alpha, false) { mode = "NUM"; rebuildKeyboard() })
+            row.addView(makeSpecialKey("AGLC", 1.3f, colors, alpha, mode == "AGLC") {
+                mode = if (mode == "AGLC") "ALPHA" else "AGLC"
+                rebuildKeyboard()
+            })
+        }
+        row.addView(makeCharKey(",", "", 0.85f, colors, alpha))
+        row.addView(makeSpecialKey("😊", 0.9f, colors, alpha, false) { mode = "EMOJI"; rebuildKeyboard() })
+        row.addView(makeSpaceKey(3.2f, colors, alpha))
+        row.addView(makeCharKey(".", "", 0.85f, colors, alpha))
+        row.addView(makeSpecialKey("⏎", 1.3f, colors, alpha, true) { sendEnter() })
+        return row
+    }
+
+    private fun makeCharKey(label: String, subLabel: String, weight: Float, colors: IntArray, alpha: Int): View {
+        val frame = FrameLayout(this).apply {
+            background = makeRoundedBg(colors[1], alpha, 14f)
+            layoutParams = LinearLayout.LayoutParams(0, (124 * heightScale).toInt(), weight).apply {
+                setMargins(3, 4, 3, 4)
+            }
+        }
+        val mainTv = TextView(this).apply {
+            text = label
+            textSize = if (label.length > 1) 15f else 19f
+            setTextColor(colors[4])
+            gravity = Gravity.CENTER
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        }
+        frame.addView(mainTv)
+
+        if (subLabel.isNotEmpty()) {
+            val subTv = TextView(this).apply {
+                text = subLabel
+                textSize = 9.5f
+                setTextColor(Color.parseColor("#9AA0A6"))
+                gravity = Gravity.TOP or Gravity.END
+                setPadding(0, 3, 6, 0)
+                layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            }
+            frame.addView(subTv)
+        }
+
+        frame.setOnClickListener {
+            feedback()
+            commitChar(label)
+        }
+        if (subLabel.isNotEmpty()) {
+            frame.setOnLongClickListener {
+                feedback()
+                commitChar(subLabel)
+                true
+            }
+        }
+        return frame
+    }
     

@@ -253,4 +253,72 @@ class MainActivity : AppCompatActivity() {
         refreshShortcutsUI()
 
         // Section 5 : Zone de test
-        
+                val testBox = EditText(this).apply {
+            hint = "Tape ici pour tester (ex: c'est ǿ̧, ɤ, ə, ɓ, ŋ)..."
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.GRAY)
+            textSize = 18f
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            minLines = 3
+            gravity = Gravity.TOP or Gravity.START
+            setBackgroundColor(Color.parseColor("#1E2028"))
+            setPadding(24, 24, 24, 24)
+        }
+        root.addView(testBox)
+
+        scroll.addView(root)
+        setContentView(scroll)
+    }
+
+    private fun makeSectionTitle(label: String): TextView = TextView(this).apply {
+        text = label
+        textSize = 16f
+        setTypeface(null, Typeface.BOLD)
+        setTextColor(Color.parseColor("#FCD116"))
+        setPadding(0, 36, 0, 12)
+    }
+
+    private fun makeButton(label: String, bgHex: String, onClick: () -> Unit): Button = Button(this).apply {
+        text = label
+        setTextColor(Color.WHITE)
+        setBackgroundColor(Color.parseColor(bgHex))
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { setMargins(0, 0, 0, 14) }
+        setOnClickListener { onClick() }
+    }
+
+    private fun loadShortcuts(): Map<String, String> {
+        val raw = prefs.getString("custom_shortcuts", "aglc=Alphabet Général des Langues Camerounaises|mb=Mbə̀lì") ?: ""
+        return raw.split("|").mapNotNull {
+            val parts = it.split("=", limit = 2)
+            if (parts.size == 2 && parts[0].isNotBlank()) parts[0] to parts[1] else null
+        }.toMap()
+    }
+
+    private fun saveShortcuts(map: Map<String, String>) {
+        val encoded = map.entries.joinToString("|") { "${it.key}=${it.value}" }
+        prefs.edit().putString("custom_shortcuts", encoded).apply()
+    }
+
+    private fun refreshShortcutsUI() {
+        shortcutsContainer.removeAllViews()
+        for ((k, v) in loadShortcuts()) {
+            val row = TextView(this).apply {
+                text = "• $k  →  $v   (appuie pour supprimer)"
+                textSize = 13f
+                setTextColor(Color.parseColor("#BDC1C6"))
+                setPadding(0, 6, 0, 6)
+                setOnClickListener {
+                    val m = loadShortcuts().toMutableMap()
+                    m.remove(k)
+                    saveShortcuts(m)
+                    refreshShortcutsUI()
+                }
+            }
+            shortcutsContainer.addView(row)
+        }
+    }
+}
+

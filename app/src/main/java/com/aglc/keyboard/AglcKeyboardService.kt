@@ -721,4 +721,242 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
         }
         return frame
     }
-    
+        private fun makeSpecialKey(label: String, weight: Float, colors: IntArray, alpha: Int, accent: Boolean, onClick: () -> Unit): TextView {
+        return TextView(this).apply {
+            text = label
+            textSize = if (label.length > 2) 13f else 17f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(colors[4])
+            gravity = Gravity.CENTER
+            background = makeRoundedBg(if (accent) colors[3] else colors[2], alpha, 14f)
+            layoutParams = LinearLayout.LayoutParams(0, (124 * heightScale).toInt(), weight).apply {
+                setMargins(3, 4, 3, 4)
+            }
+            setOnClickListener {
+                feedback()
+                onClick()
+            }
+        }
+    }
+
+    private fun makeIconChip(label: String, colors: IntArray, onClick: () -> Unit): TextView {
+        return TextView(this).apply {
+            text = label
+            textSize = 18f
+            setTextColor(colors[4])
+            gravity = Gravity.CENTER
+            setPadding(20, 10, 20, 10)
+            setOnClickListener {
+                feedback()
+                onClick()
+            }
+        }
+    }
+
+    private fun makeOneHandSideBar(colors: IntArray, isLeft: Boolean): LinearLayout {
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(8, 8, 8, 8)
+            addView(makeIconChip("⛶", colors) { oneHandMode = 0; rebuildKeyboard() })
+            addView(makeIconChip(if (isLeft) "→" else "←", colors) {
+                oneHandMode = if (isLeft) 2 else 1
+                rebuildKeyboard()
+            })
+        }
+    }
+
+    private fun makeSpaceKey(weight: Float, colors: IntArray, alpha: Int): TextView {
+        var downX = 0f
+        var moved = false
+        var lastSpaceTime = 0L
+        return TextView(this).apply {
+            text = "AGLC • FR/EN"
+            textSize = 12f
+            setTextColor(Color.parseColor("#9AA0A6"))
+            gravity = Gravity.CENTER
+            background = makeRoundedBg(colors[1], alpha, 14f)
+            layoutParams = LinearLayout.LayoutParams(0, (124 * heightScale).toInt(), weight).apply {
+                setMargins(3, 4, 3, 4)
+            }
+            setOnTouchListener { _, ev ->
+                when (ev.action) {
+                    MotionEvent.ACTION_DOWN -> { downX = ev.x; moved = false; true }
+                    MotionEvent.ACTION_MOVE -> {
+                        val dx = ev.x - downX
+                        if (kotlin.math.abs(dx) > 28f) {
+                            moved = true
+                            downX = ev.x
+                            feedback()
+                            val code = if (dx > 0) android.view.KeyEvent.KEYCODE_DPAD_RIGHT else android.view.KeyEvent.KEYCODE_DPAD_LEFT
+                            sendDownUpKeyEvents(code)
+                        }
+                        true
+                    }
+                    MotionEvent.ACTION_UP -> {
+                        if (!moved) {
+                            feedback()
+                            val now = System.currentTimeMillis()
+                            val before = currentInputConnection?.getTextBeforeCursor(2, 0)?.toString() ?: ""
+                            if (now - lastSpaceTime < 350 && before.endsWith(" ") && before.length >= 2 && before[0].isLetterOrDigit()) {
+                                currentInputConnection?.deleteSurroundingText(1, 0)
+                                currentInputConnection?.commitText(". ", 1)
+                                if (shiftState == 0) shiftState = 1
+                            } else {
+                                currentInputConnection?.commitText(" ", 1)
+                            }
+                            lastSpaceTime = now
+                            rebuildKeyboard()
+                        }
+                        true
+                    }
+                    else -> false
+                }
+            }
+        }
+    }
+
+    private fun makeBackspaceKey(weight: Float, colors: IntArray, alpha: Int): TextView {
+        return TextView(this).apply {
+            text = "⌫"
+            textSize = 18f
+            setTextColor(colors[4])
+            gravity = Gravity.CENTER
+            background = makeRoundedBg(colors[2], alpha, 14f)
+            layoutParams = LinearLayout.LayoutParams(0, (124 * heightScale).toInt(), weight).apply {
+                setMargins(3, 4, 3, 4)
+            }
+            setOnTouchListener { _, ev ->
+                when (ev.action) {
+                    MotionEvent.ACTION_DOWN -> {
+                        feedback()
+                        deleteOneChar()
+                        deleteRunnable = object : Runnable {
+                            override fun run() {
+                                deleteOneChar()
+                                handler.postDelayed(this, 65)
+                            }
+                        }
+                        handler.postDelayed(deleteRunnable!!, 380)
+                        true
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        deleteRunnable?.let { handler.removeCallbacks(it) }
+                        rebuildKeyboard()
+                        true
+                    }
+                    else -> false
+                }
+            }
+        }
+    }
+
+    private fun deleteOneChar() {
+        val ic = currentInputConnection ?: return
+        val before = ic.getTextBeforeCursor(2, 0)?.toString() ?: ""
+        if (before.isNotEmpty()) {
+            ic.deleteSurroundingText(1, 0)
+        }
+    }
+
+    private fun commitChar(ch: String) {
+        val ic = currentInputConnection ?: return
+        ic.commitText(ch, 1)
+        if (shiftState == 1) shiftState = 0
+        rebuildKeyboard()
+    }
+
+    private fun applyCombining(comb: String) {
+        val ic = currentInputConnection ?: return
+        val before = ic.getTextBeforeCursor(1, 0)?.toString() ?: ""
+        if (before.isNotEmpty()) {
+            ic.commitText(comb, 1)
+        }
+    }
+
+    private fun stripLastDiacritic() {
+        val ic = currentInputConnection ?: return
+        val before = ic.getTextBeforeCursor(1, 0)?.toString() ?: ""
+        if (before.isNotEmpty()) {
+            val ch = before[0]
+            if (Character.getType(ch) == Character.NON_SPACING_MARK.toInt()) {
+                ic.deleteSurroundingText(1, 0)
+            }
+        }
+    }
+
+    private fun sendEnter() {
+        val ic = currentInputConnection ?: return
+        ic.sendKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_ENTER))
+        ic.sendKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_ENTER))
+    }
+
+    private fun getCurrentWordPrefix(): String {
+        val before = currentInputConnection?.getTextBeforeCursor(30, 0)?.toString() ?: return ""
+        val idx = before.indexOfLast { it.isWhitespace() }
+        return if (idx == -1) before else before.substring(idx + 1)
+    }
+
+    private fun computeSuggestions(): List<String> {
+        val prefix = getCurrentWordPrefix()
+        if (prefix.isEmpty()) return listOf("Bonjour", "C'est", "Mbə̀lì")
+        val low = prefix.lowercase()
+        val shortcuts = mutableMapOf<String, String>()
+        val raw = prefs.getString("custom_shortcuts", "aglc=Alphabet Général des Langues Camerounaises|mb=Mbə̀lì") ?: ""
+        for (entry in raw.split("|")) {
+            val p = entry.split("=", limit = 2)
+            if (p.size == 2 && p[0].isNotBlank()) shortcuts[p[0]] = p[1]
+        }
+        val res = mutableListOf<String>()
+        shortcuts[low]?.let { res.add(it) }
+        for (w in commonWords) {
+            if (w.startsWith(low) && w != low && !res.contains(w)) {
+                val formatted = if (prefix[0].isUpperCase()) w.replaceFirstChar { it.uppercase() } else w
+                res.add(formatted)
+                if (res.size >= 3) break
+            }
+        }
+        if (res.isEmpty()) res.add(prefix)
+        return res.take(3)
+    }
+
+    private fun acceptSuggestion(word: String) {
+        val ic = currentInputConnection ?: return
+        val prefix = getCurrentWordPrefix()
+        if (prefix.isNotEmpty()) ic.deleteSurroundingText(prefix.length, 0)
+        ic.commitText("$word ", 1)
+        rebuildKeyboard()
+    }
+
+    private fun speakCurrentText() {
+        if (!ttsReady) return
+        val text = currentInputConnection?.getTextBeforeCursor(300, 0)?.toString() ?: ""
+        if (text.isNotBlank()) {
+            tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "aglc_tts")
+        }
+    }
+
+    private fun toggleVoiceInput() {
+        if (isListening) {
+            speechRecognizer?.stopListening()
+            isListening = false
+            rebuildKeyboard()
+            return
+        }
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            Toast.makeText(this, "Reconnaissance vocale indisponible", Toast.LENGTH_SHORT).show()
+            return
+        }
+        speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
+            setRecognitionListener(object : RecognitionListener {
+                override fun onReadyForSpeech(p: Bundle?) { isListening = true; rebuildKeyboard() }
+                override fun onBeginningOfSpeech() {}
+                override fun onRmsChanged(r: Float) {}
+                override fun onBufferReceived(b: ByteArray?) {}
+                override fun onEndOfSpeech() { isListening = false; rebuildKeyboard() }
+                override fun onError(e: Int) { isListening = false; rebuildKeyboard() }
+                override fun onResults(results: Bundle?) {
+                    isListening = false
+                    val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+                    if (!spoken.isNullOrBlank()) currentInputConnection?.commitText("$spoken ", 1)
+                    

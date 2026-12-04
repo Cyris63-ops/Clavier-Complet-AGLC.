@@ -251,7 +251,40 @@ class MainActivity : AppCompatActivity() {
         }
         root.addView(shortcutsContainer)
         refreshShortcutsUI()
-
+        // Presse-papiers & Serveurs en ligne (GIF / Stickers)
+        root.addView(makeSectionTitle("Presse-papiers & API GIF/Stickers"))
+        val expireLabel = TextView(this).apply {
+            val cur = prefs.getInt("clip_expire_min", 10)
+            text = if (cur == 0) "Suppression auto non-épinglés : Jamais" else "Suppression auto non-épinglés : après $cur min"
+            textSize = 13f
+            setTextColor(Color.parseColor("#BDC1C6"))
+        }
+        val expireSeek = SeekBar(this).apply {
+            max = 60
+            progress = prefs.getInt("clip_expire_min", 10)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar?, p: Int, f: Boolean) {
+                    expireLabel.text = if (p == 0) "Suppression auto non-épinglés : Jamais" else "Suppression auto non-épinglés : après $p min"
+                    prefs.edit().putInt("clip_expire_min", p).apply()
+                }
+                override fun onStartTrackingTouch(s: SeekBar?) {}
+                override fun onStopTrackingTouch(s: SeekBar?) {}
+            })
+        }
+        val giphyInput = EditText(this).apply {
+            hint = "Clé API Giphy gratuite (https://giphy.com)"
+            setText(prefs.getString("giphy_api_key", ""))
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.GRAY)
+        }
+        root.addView(expireLabel)
+        root.addView(expireSeek)
+        root.addView(giphyInput)
+        root.addView(makeButton("Enregistrer la clé Giphy", "#007A5E") {
+            prefs.edit().putString("giphy_api_key", giphyInput.text.toString().trim()).apply()
+            Toast.makeText(this@MainActivity, "Clé Giphy enregistrée !", Toast.LENGTH_SHORT).show()
+        })
+        
         // Section 5 : Zone de test
                 val testBox = EditText(this).apply {
             hint = "Tape ici pour tester (ex: c'est ǿ̧, ɤ, ə, ɓ, ŋ)..."

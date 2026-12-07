@@ -19,6 +19,9 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
+import android.text.Editable
+import android.text.TextWatcher
+import android.view.ContextThemeWrapper
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -28,8 +31,16 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputContentInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.*
+import androidx.core.content.FileProvider
 import androidx.emoji2.emojipicker.EmojiPickerView
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.util.Locale
@@ -38,7 +49,7 @@ import java.util.concurrent.Executors
 data class ClipEntry(
     val id: Long = System.nanoTime(),
     val text: String? = null,
-    val imageUri: String? = null,
+    val imagePath: String? = null,
     val createdAt: Long = System.currentTimeMillis(),
     var pinned: Boolean = false
 )
@@ -46,7 +57,11 @@ data class ClipEntry(
 class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
 
     private lateinit var rootContainer: LinearLayout
-    private var mode = "ALPHA" // ALPHA, NUM, NUMPAD, SYM, AGLC, TOOLS, EMOJI, CLIP, EDIT, TRANSLATE
+    private var mode = "ALPHA" // ALPHA, NUM, NUMPAD, SYM, AGLC, TOOLS, EMOJI, CLIP, EDIT, OCR
+    private var translateBarActive = false
+    private var srcLangIdx = 0
+    private var tgtLangIdx = 1
+    private var lastInjectedTranslation = ""
     private var toolsPage = 0
     private var emojiTab = "EMOJI" // EMOJI, GIF, STICKER, KAOMOJI
     private var shiftState = 1 // 0=min, 1=Maj, 2=CapsLock
@@ -59,11 +74,13 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
     private var ttsReady = false
     private var speechRecognizer: SpeechRecognizer? = null
     private var isListening = false
+    private var partialSpokenLength = 0
 
     private val clipHistory = mutableListOf<ClipEntry>()
     private var quickBannerClip: ClipEntry? = null
     private var screenshotObserver: ContentObserver? = null
     private var lastDeletedText: String? = null
+    private var ocrResultText = ""
 
     private val handler = Handler(Looper.getMainLooper())
     private val ioExecutor = Executors.newSingleThreadExecutor()
@@ -73,8 +90,36 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
     private val prefs by lazy { getSharedPreferences("aglc_prefs", Context.MODE_PRIVATE) }
     private val cleanFont = Typeface.create("sans-serif", Typeface.NORMAL)
     private val lightFont = Typeface.create("sans-serif-light", Typeface.NORMAL)
+        private val translateLangs = listOf(
+        "Détection auto" to "auto", "Français" to "fr", "Anglais" to "en",
+        "Japonais" to "ja", "Espagnol" to "es", "Allemand" to "de",
+        "Chinois" to "zh-CN", "Arabe" to "ar", "Portugais" to "pt",
+        "Italien" to "it", "Coréen" to "ko", "Russe" to "ru",
+        "Néerlandais" to "nl", "Turc" to "tr", "Hindi" to "hi",
+        "Swahili" to "sw", "Yoruba" to "yo", "Igbo" to "ig",
+        "Haoussa" to "ha", "Lingala" to "ln", "Amharique" to "am",
+        "Zoulou" to "zu", "Polonais" to "pl", "Ukrainien" to "uk",
+        "Suédois" to "sv", "Grec" to "el", "Hébreu" to "iw",
+        "Thaï" to "th", "Vietnamien" to "vi", "Indonésien" to "id",
+        "Malais" to "ms", "Persan" to "fa", "Ourdou" to "ur",
+        "Bengali" to "bn", "Tamoul" to "ta", "Roumain" to "ro",
+        "Tchèque" to "cs", "Hongrois" to "hu", "Danois" to "da",
+        "Finnois" to "fi", "Norvégien" to "no"
+    )
 
-    private val learnedWords = mutableSetOf<String>()
+    private val wordFreq = mutableMapOf<String, Int>()
+    private var previousCommittedWord = ""
+    private val defaultNextWords = mapOf(
+        "je" to listOf("suis", "vais", "veux"),
+        "tu" to listOf("es", "vas", "as"),
+        "il" to listOf("est", "a", "va"),
+        "elle" to listOf("est", "a", "va"),
+        "c'est" to listOf("bien", "vrai", "trop"),
+        "comment" to listOf("ça", "tu", "faire"),
+        "merci" to listOf("beaucoup", "bro", "pour"),
+        "bonjour" to listOf("comment", "bro", "à"),
+        "salut" to listOf("ça", "bro", "comment")
+    )
     private val baseWords = listOf(
         "bonjour", "bonsoir", "salut", "coucou", "merci", "beaucoup", "de", "rien",
         "comment", "ça", "va", "bien", "super", "oui", "non", "peut-être", "toujours",
@@ -91,50 +136,65 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
         "hello", "hi", "thanks", "thank", "you", "good", "morning", "night", "what", "how",
         "cameroun", "yaoundé", "douala", "bafoussam", "bamenda", "garoua", "maroua",
         "ghomálá'", "ewondo", "duala", "fulfulde", "basaa", "fe'efe'e", "medumba",
-        "mbə̀lì", "ndɔ́ɔ́", "mɨ̀", "ŋgə̀", "ɓà", "ɗì", "kə́", "tɔ́", "wú", "yá", "ǿ̧", "ɤ̧́"
+        "óliá'á", "ndɔ́ɔ́", "mɨ̀", "ŋgə̀", "ɓà", "ɗì", "kə́", "tɔ́", "wú", "yá", "ǿ̧", "ɤ̧́"
     )
 
     override fun onCreate() {
         super.onCreate()
         tts = TextToSpeech(this, this)
-        val savedLearned = prefs.getStringSet("learned_words", emptySet()) ?: emptySet()
-        learnedWords.addAll(savedLearned)
+        heightScale = prefs.getFloat("height_scale", 1.0f)
+        loadClipHistory()
+
+        val rawFreq = prefs.getString("word_freq", "") ?: ""
+        for (item in rawFreq.split("|")) {
+            val p = item.split(":", limit = 2)
+            if (p.size == 2) wordFreq[p[0]] = p[1].toIntOrNull() ?: 1
+        }
 
         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         cm.addPrimaryClipChangedListener {
             if (incognito) return@addPrimaryClipChangedListener
-            val clip = cm.primaryClip ?: return@addPrimaryClipChangedListener
-            if (clip.itemCount == 0) return@addPrimaryClipChangedListener
-            val item = clip.getItemAt(0)
-            val uri = item.uri
-            val txt = item.text?.toString()
+            try {
+                val clip = cm.primaryClip ?: return@addPrimaryClipChangedListener
+                if (clip.itemCount == 0) return@addPrimaryClipChangedListener
+                val item = clip.getItemAt(0)
+                val uri = item.uri
+                val txt = item.text?.toString()
 
-            if (uri != null) {
-                val entry = ClipEntry(imageUri = uri.toString())
-                clipHistory.removeAll { it.imageUri == uri.toString() && !it.pinned }
-                insertClipEntry(entry)
-                quickBannerClip = entry
-                scheduleRebuild()
-            } else if (!txt.isNullOrBlank()) {
-                clipHistory.removeAll { it.text == txt && !it.pinned }
-                val entry = ClipEntry(text = txt)
-                insertClipEntry(entry)
-                quickBannerClip = entry
-                scheduleRebuild()
-            }
+                if (uri != null) {
+                    val cached = copyUriToCache(uri)
+                    if (cached != null) {
+                        val entry = ClipEntry(imagePath = cached)
+                        insertClipEntry(entry)
+                        quickBannerClip = entry
+                        scheduleRebuild()
+                    }
+                } else if (!txt.isNullOrBlank()) {
+                    clipHistory.removeAll { it.text == txt && !it.pinned }
+                    val entry = ClipEntry(text = txt)
+                    insertClipEntry(entry)
+                    quickBannerClip = entry
+                    scheduleRebuild()
+                }
+            } catch (_: Exception) {}
         }
 
         screenshotObserver = object : ContentObserver(handler) {
             override fun onChange(selfChange: Boolean, uri: Uri?) {
                 super.onChange(selfChange, uri)
                 if (incognito || uri == null) return
-                val uStr = uri.toString()
-                if (uStr.contains("images/media")) {
-                    val entry = ClipEntry(imageUri = uStr)
-                    clipHistory.removeAll { it.imageUri == uStr && !it.pinned }
-                    insertClipEntry(entry)
-                    quickBannerClip = entry
-                    scheduleRebuild()
+                ioExecutor.execute {
+                    try {
+                        val cached = copyUriToCache(uri)
+                        if (cached != null) {
+                            handler.post {
+                                val entry = ClipEntry(imagePath = cached)
+                                insertClipEntry(entry)
+                                quickBannerClip = entry
+                                scheduleRebuild()
+                            }
+                        }
+                    } catch (_: Exception) {}
                 }
             }
         }
@@ -146,12 +206,67 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
             )
         } catch (_: Exception) {}
     }
+        private fun copyUriToCache(uri: Uri): String? {
+        return try {
+            val dir = File(cacheDir, "clips").apply { mkdirs() }
+            val outFile = File(dir, "clip_${System.currentTimeMillis()}.jpg")
+            contentResolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(outFile).use { output ->
+                    input.copyTo(output)
+                }
+            }
+            if (outFile.exists() && outFile.length() > 0) outFile.absolutePath else null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun saveClipHistory() {
+        try {
+            val arr = JSONArray()
+            for (c in clipHistory) {
+                val obj = JSONObject().apply {
+                    put("id", c.id)
+                    if (c.text != null) put("text", c.text)
+                    if (c.imagePath != null) put("imagePath", c.imagePath)
+                    put("createdAt", c.createdAt)
+                    put("pinned", c.pinned)
+                }
+                arr.put(obj)
+            }
+            prefs.edit().putString("clip_history_json", arr.toString()).apply()
+        } catch (_: Exception) {}
+    }
+
+    private fun loadClipHistory() {
+        clipHistory.clear()
+        try {
+            val raw = prefs.getString("clip_history_json", "[]") ?: "[]"
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val imgPath = if (o.has("imagePath")) o.getString("imagePath") else null
+                if (imgPath != null && !File(imgPath).exists()) continue
+                clipHistory.add(
+                    ClipEntry(
+                        id = o.optLong("id", System.nanoTime()),
+                        text = if (o.has("text")) o.getString("text") else null,
+                        imagePath = imgPath,
+                        createdAt = o.optLong("createdAt", System.currentTimeMillis()),
+                        pinned = o.optBoolean("pinned", false)
+                    )
+                )
+            }
+            purgeExpiredClips()
+        } catch (_: Exception) {}
+    }
 
     private fun purgeExpiredClips() {
         val expireMinutes = prefs.getInt("clip_expire_min", 10)
         if (expireMinutes <= 0) return
         val cutoff = System.currentTimeMillis() - (expireMinutes * 60_000L)
-        clipHistory.removeAll { !it.pinned && it.createdAt < cutoff }
+        val removed = clipHistory.removeAll { !it.pinned && it.createdAt < cutoff }
+        if (removed) saveClipHistory()
         val banner = quickBannerClip
         if (banner != null && !banner.pinned && banner.createdAt < cutoff) {
             quickBannerClip = null
@@ -166,6 +281,7 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
             val lastIdx = clipHistory.indexOfLast { !it.pinned }
             if (lastIdx != -1) clipHistory.removeAt(lastIdx) else break
         }
+        saveClipHistory()
     }
 
     override fun onInit(status: Int) {
@@ -211,7 +327,8 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
             rebuildKeyboardNow()
         }
     }
-        private fun getThemeColors(): IntArray {
+
+    private fun getThemeColors(): IntArray {
         return when (prefs.getString("theme", "gboard")) {
             "dark" -> intArrayOf(
                 Color.parseColor("#0D0E12"),
@@ -243,8 +360,7 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
             )
         }
     }
-
-    private fun applyBackgroundAndAlpha() {
+        private fun applyBackgroundAndAlpha() {
         val colors = getThemeColors()
         val wallStr = prefs.getString("wallpaper_uri", null)
         if (!wallStr.isNullOrEmpty()) {
@@ -285,7 +401,8 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
             }
         } catch (_: Exception) {}
     }
-        private fun rebuildKeyboardNow() {
+
+    private fun rebuildKeyboardNow() {
         if (!::rootContainer.isInitialized) return
         rootContainer.removeAllViews()
         applyBackgroundAndAlpha()
@@ -295,6 +412,92 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
             prefs.getInt("key_alpha", 215)
         } else 255
 
+        if (translateBarActive) {
+            rootContainer.addView(buildLiveTranslateBar(colors, alpha))
+        } else {
+            rootContainer.addView(buildTopSuggestionBar(colors, alpha))
+        }
+
+        // Barre 2 : Diacritiques AGLC combinables + Coup de glotte + Gomme à accent
+        val diacriticBar = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            setPadding(8, 2, 8, 6)
+        }
+        val diaRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val diacritics = listOf(
+            "◌̧" to "\u0327", "◌́" to "\u0301", "◌̀" to "\u0300",
+            "◌̂" to "\u0302", "◌̌" to "\u030C", "◌̄" to "\u0304",
+            "◌̈" to "\u0308", "ʔ" to "ʔ", "⌫́" to "STRIP_ACCENT"
+        )
+        for ((label, code) in diacritics) {
+            val chip = TextView(this).apply {
+                text = label
+                textSize = 17f
+                typeface = cleanFont
+                gravity = Gravity.CENTER
+                setTextColor(colors[4])
+                background = makeRoundedBg(colors[2], alpha, 16f)
+                setPadding(24, 9, 24, 9)
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { setMargins(4, 0, 4, 0) }
+                setOnClickListener {
+                    feedback()
+                    when (code) {
+                        "STRIP_ACCENT" -> stripLastDiacritic()
+                        "ʔ" -> commitChar("ʔ")
+                        else -> applyCombining(code)
+                    }
+                }
+            }
+            diaRow.addView(chip)
+        }
+        diacriticBar.addView(diaRow)
+        rootContainer.addView(diacriticBar)
+
+        val screenW = resources.displayMetrics.widthPixels
+        val wrapper = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            val pad = if (floatingMode) 48 else 0
+            setPadding(pad, 0, pad, 0)
+            gravity = when (oneHandMode) {
+                1 -> Gravity.START
+                2 -> Gravity.END
+                else -> Gravity.CENTER_HORIZONTAL
+            }
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+        if (oneHandMode == 2) wrapper.addView(makeOneHandSideBar(colors, false))
+
+        val targetW = if (oneHandMode == 0) ViewGroup.LayoutParams.MATCH_PARENT else (screenW * 0.80f).toInt()
+        val mainPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(6, 4, 6, 12)
+            layoutParams = LinearLayout.LayoutParams(targetW, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+
+        when (mode) {
+            "ALPHA" -> buildAlphaLayout(mainPanel, colors, alpha)
+            "NUM" -> buildNumLayout(mainPanel, colors, alpha)
+            "NUMPAD" -> buildNumpadLayout(mainPanel, colors, alpha)
+            "SYM" -> buildSymLayout(mainPanel, colors, alpha)
+            "AGLC" -> buildAglcLayout(mainPanel, colors, alpha)
+            "TOOLS" -> buildToolsPanel(mainPanel, colors, alpha)
+            "EMOJI" -> buildEmojiPanel(mainPanel, colors, alpha)
+            "CLIP" -> buildClipboardPanel(mainPanel, colors, alpha)
+            "EDIT" -> buildTextEditPanel(mainPanel, colors, alpha)
+            "OCR" -> buildOcrPanel(mainPanel, colors, alpha)
+        }
+
+        wrapper.addView(mainPanel)
+        if (oneHandMode == 1) wrapper.addView(makeOneHandSideBar(colors, true))
+        rootContainer.addView(wrapper)
+    }
+        private fun buildTopSuggestionBar(colors: IntArray, alpha: Int): LinearLayout {
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -317,7 +520,7 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
                 }
             }
             val lbl = TextView(this).apply {
-                text = if (banner.imageUri != null) "Insérer la capture / image" else (banner.text ?: "")
+                text = if (banner.imagePath != null) "Insérer la capture / image" else (banner.text ?: "")
                 textSize = 13f
                 typeface = cleanFont
                 maxLines = 1
@@ -380,80 +583,85 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
         topBar.addView(makeVectorButton(if (isListening) "MIC_ON" else "MIC", if (isListening) Color.RED else colors[4]) {
             toggleVoiceInput()
         })
-        rootContainer.addView(topBar)
+        return topBar
+    }
 
-        val diacriticBar = HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            setPadding(8, 2, 8, 6)
+    private fun buildLiveTranslateBar(colors: IntArray, alpha: Int): LinearLayout {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(8, 6, 8, 4)
         }
-        val diaRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val diacritics = listOf(
-            "◌̧" to "\u0327", "◌́" to "\u0301", "◌̀" to "\u0300",
-            "◌̂" to "\u0302", "◌̌" to "\u030C", "◌̄" to "\u0304",
-            "◌̈" to "\u0308", "ʔ" to "ʔ", "⌫́" to "STRIP_ACCENT"
-        )
-        for ((label, code) in diacritics) {
-            val chip = TextView(this).apply {
-                text = label
-                textSize = 17f
-                typeface = cleanFont
-                gravity = Gravity.CENTER
-                setTextColor(colors[4])
-                background = makeRoundedBg(colors[2], alpha, 14f)
-                setPadding(24, 9, 24, 9)
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { setMargins(4, 0, 4, 0) }
-                setOnClickListener {
-                    feedback()
-                    when (code) {
-                        "STRIP_ACCENT" -> stripLastDiacritic()
-                        "ʔ" -> commitChar("ʔ")
-                        else -> applyCombining(code)
-                    }
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val backBtn = TextView(this).apply {
+            text = "←"
+            textSize = 18f
+            setTextColor(colors[4])
+            setPadding(14, 6, 14, 6)
+            setOnClickListener {
+                translateBarActive = false
+                lastInjectedTranslation = ""
+                scheduleRebuild()
+            }
+        }
+        val srcBtn = TextView(this).apply {
+            text = "${translateLangs[srcLangIdx].first} ▾"
+            textSize = 12f
+            typeface = cleanFont
+            gravity = Gravity.CENTER
+            setTextColor(colors[4])
+            background = makeRoundedBg(colors[2], alpha, 16f)
+            setPadding(12, 10, 12, 10)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener {
+                srcLangIdx = (srcLangIdx + 1) % translateLangs.size
+                scheduleRebuild()
+            }
+        }
+        val swapBtn = TextView(this).apply {
+            text = "⇄"
+            textSize = 16f
+            setTextColor(colors[4])
+            setPadding(12, 6, 12, 6)
+            setOnClickListener {
+                if (srcLangIdx != 0) {
+                    val tmp = srcLangIdx
+                    srcLangIdx = tgtLangIdx
+                    tgtLangIdx = tmp
+                    scheduleRebuild()
                 }
             }
-            diaRow.addView(chip)
         }
-        diacriticBar.addView(diaRow)
-        rootContainer.addView(diacriticBar)
-
-        val wrapper = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            val pad = if (floatingMode) 48 else 0
-            setPadding(pad, 0, pad, 0)
-            layoutParams = ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            )
-        }
-        if (oneHandMode == 1) wrapper.addView(makeOneHandSideBar(colors, true))
-
-        val mainPanel = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(6, 4, 6, 12)
+        val tgtBtn = TextView(this).apply {
+            text = "${translateLangs[tgtLangIdx].first} ▾"
+            textSize = 12f
+            typeface = cleanFont
+            gravity = Gravity.CENTER
+            setTextColor(colors[4])
+            background = makeRoundedBg(colors[2], alpha, 16f)
+            setPadding(12, 10, 12, 10)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener {
+                tgtLangIdx = (tgtLangIdx + 1) % translateLangs.size
+                if (tgtLangIdx == 0) tgtLangIdx = 1
+                scheduleRebuild()
+            }
         }
+        header.addView(backBtn); header.addView(srcBtn); header.addView(swapBtn); header.addView(tgtBtn)
+        box.addView(header)
 
-        when (mode) {
-            "ALPHA" -> buildAlphaLayout(mainPanel, colors, alpha)
-            "NUM" -> buildNumLayout(mainPanel, colors, alpha)
-            "NUMPAD" -> buildNumpadLayout(mainPanel, colors, alpha)
-            "SYM" -> buildSymLayout(mainPanel, colors, alpha)
-            "AGLC" -> buildAglcLayout(mainPanel, colors, alpha)
-            "TOOLS" -> buildToolsPanel(mainPanel, colors, alpha)
-            "EMOJI" -> buildEmojiPanel(mainPanel, colors, alpha)
-            "CLIP" -> buildClipboardPanel(mainPanel, colors, alpha)
-            "EDIT" -> buildTextEditPanel(mainPanel, colors, alpha)
-            "TRANSLATE" -> buildTranslatePanel(mainPanel, colors, alpha)
+        val statusTv = TextView(this).apply {
+            text = "Tape ton texte ci-dessous (les touches écrivent dans ta boîte de traduction)..."
+            textSize = 11.5f
+            setTextColor(Color.parseColor("#8AB4F8"))
+            setPadding(16, 6, 16, 4)
         }
-
-        wrapper.addView(mainPanel)
-        if (oneHandMode == 2) wrapper.addView(makeOneHandSideBar(colors, false))
-        rootContainer.addView(wrapper)
-        }
-            private fun buildAlphaLayout(panel: LinearLayout, colors: IntArray, alpha: Int) {
+        box.addView(statusTv)
+        return box
+    }
+        private fun buildAlphaLayout(panel: LinearLayout, colors: IntArray, alpha: Int) {
         val r1 = listOf(
             "a" to "1", "z" to "2", "e" to "3", "r" to "4", "t" to "5",
             "y" to "6", "u" to "7", "i" to "8", "o" to "9", "p" to "0",
@@ -498,7 +706,7 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
 
         val r3View = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         r3View.addView(makeSpecialKey("=\\<", 1.4f, colors, alpha, false) { mode = "SYM"; scheduleRebuild() })
-        for (ch in listOf("*", "\"", "'", ":", ";", "!", "?")) panel.addView(makeCharKey(ch, "", 1f, colors, alpha))
+        for (ch in listOf("*", "\"", "'", ":", ";", "!", "?")) r3View.addView(makeCharKey(ch, "", 1f, colors, alpha))
         r3View.addView(makeBackspaceKey(1.4f, colors, alpha))
         panel.addView(r3View)
         panel.addView(buildBottomRow(colors, alpha, isNum = true))
@@ -569,7 +777,7 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
     }
         private fun buildToolsPanel(panel: LinearLayout, colors: IntArray, alpha: Int) {
         val page0 = listOf(
-            listOf("Redimensionner" to "HEIGHT", "Partager" to "SHARE"),
+            listOf("Taille +" to "HEIGHT_UP", "Taille -" to "HEIGHT_DOWN"),
             listOf("Paramètres" to "SETTINGS", "Flottant" to "FLOAT"),
             listOf("Thème" to "SETTINGS", "Édition <I>" to "EDIT")
         )
@@ -594,12 +802,26 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
                     setOnClickListener {
                         feedback()
                         when (act) {
-                            "HEIGHT" -> { heightScale = if (heightScale > 1.1f) 0.9f else heightScale + 0.12f; scheduleRebuild() }
+                            "HEIGHT_UP" -> {
+                                heightScale = (heightScale + 0.1f).coerceAtMost(1.45f)
+                                prefs.edit().putFloat("height_scale", heightScale).apply()
+                                scheduleRebuild()
+                            }
+                            "HEIGHT_DOWN" -> {
+                                heightScale = (heightScale - 0.1f).coerceAtLeast(0.75f)
+                                prefs.edit().putFloat("height_scale", heightScale).apply()
+                                scheduleRebuild()
+                            }
                             "FLOAT" -> { floatingMode = !floatingMode; scheduleRebuild() }
                             "EDIT" -> { mode = "EDIT"; scheduleRebuild() }
                             "ONEHAND" -> { oneHandMode = (oneHandMode + 1) % 3; scheduleRebuild() }
                             "GIF_OPEN" -> { mode = "EMOJI"; emojiTab = "GIF"; scheduleRebuild() }
-                            "TRANSLATE" -> { mode = "TRANSLATE"; scheduleRebuild() }
+                            "TRANSLATE" -> {
+                                translateBarActive = !translateBarActive
+                                mode = "ALPHA"
+                                scheduleRebuild()
+                            }
+                            "OCR" -> { mode = "OCR"; runOcrOnLatestImage(); scheduleRebuild() }
                             "LANG" -> (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).showInputMethodPicker()
                             "UNDO" -> {
                                 val restored = lastDeletedText
@@ -608,15 +830,6 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
                                     lastDeletedText = null
                                 }
                             }
-                            "SHARE" -> {
-                                val i = Intent(Intent.ACTION_SEND).apply {
-                                    type = "text/plain"
-                                    putExtra(Intent.EXTRA_TEXT, "Découvre mon Clavier AGLC Cameroun Pro v2.1 !")
-                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                }
-                                startActivity(Intent.createChooser(i, "Partager").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                            }
-                            "OCR" -> Toast.makeText(this@AglcKeyboardService, "Copie une image ou capture pour l'insérer via le presse-papiers !", Toast.LENGTH_SHORT).show()
                             "SETTINGS" -> startActivity(Intent(this@AglcKeyboardService, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                         }
                     }
@@ -639,7 +852,7 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
         }
 
         val navRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
-        navRow.addView(makeSpecialKey("Page 1/2 (${toolsPage + 1})", 1f, colors, alpha, false) {
+        navRow.addView(makeSpecialKey("Page ${toolsPage + 1}/2", 1f, colors, alpha, false) {
             toolsPage = (toolsPage + 1) % 2; scheduleRebuild()
         })
         navRow.addView(makeSpecialKey("Privé: ${if (incognito) "ON" else "OFF"}", 1f, colors, alpha, incognito) {
@@ -649,52 +862,51 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
         panel.addView(navRow)
     }
 
-    private fun buildTranslatePanel(panel: LinearLayout, colors: IntArray, alpha: Int) {
-        val info = TextView(this).apply {
-            text = "Traduction en direct (FR → EN) du texte avant le curseur :"
-            textSize = 13f
-            typeface = cleanFont
-            setTextColor(colors[4])
-            setPadding(12, 12, 12, 12)
+    private fun runOcrOnLatestImage() {
+        val latestImg = clipHistory.firstOrNull { it.imagePath != null }?.imagePath
+        if (latestImg == null) {
+            ocrResultText = "Aucune capture d'écran ou image récente trouvée dans le presse-papiers."
+            return
         }
-        val resultView = TextView(this).apply {
-            text = "Appuie sur « Traduire maintenant »..."
-            textSize = 15f
-            typeface = cleanFont
-            setTextColor(colors[4])
-            background = makeRoundedBg(colors[1], alpha, 16f)
-            setPadding(20, 24, 20, 24)
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                setMargins(8, 8, 8, 12)
-            }
-        }
-        panel.addView(info)
-        panel.addView(resultView)
-
-        val btnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        btnRow.addView(makeSpecialKey("Traduire (FR→EN)", 1.3f, colors, alpha, true) {
-            val src = currentInputConnection?.getTextBeforeCursor(200, 0)?.toString()?.trim() ?: ""
-            if (src.isEmpty()) return@makeSpecialKey
-            resultView.text = "Traduction en cours..."
-            ioExecutor.execute {
-                try {
-                    val q = URLEncoder.encode(src, "UTF-8")
-                    val json = URL("https://translated.net|en").readText()
-                    val translated = JSONObject(json).getJSONObject("responseData").getString("translatedText")
-                    handler.post {
-                        resultView.text = translated
-                        resultView.setOnClickListener {
-                            currentInputConnection?.deleteSurroundingText(src.length, 0)
-                            currentInputConnection?.commitText(translated, 1)
-                        }
-                    }
-                } catch (_: Exception) {
-                    handler.post { resultView.text = "Erreur réseau" }
+        ocrResultText = "Analyse OCR hors-ligne en cours..."
+        try {
+            val file = File(latestImg)
+            val image = InputImage.fromFilePath(this, Uri.fromFile(file))
+            val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+            recognizer.process(image)
+                .addOnSuccessListener { visionText ->
+                    ocrResultText = visionText.text.ifBlank { "Aucun texte détecté sur cette image." }
+                    scheduleRebuild()
                 }
-            }
+                .addOnFailureListener {
+                    ocrResultText = "Impossible de lire le texte de cette image."
+                    scheduleRebuild()
+                }
+        } catch (_: Exception) {
+            ocrResultText = "Erreur d'ouverture de l'image."
+        }
+    }
+
+    private fun buildOcrPanel(panel: LinearLayout, colors: IntArray, alpha: Int) {
+        val info = TextView(this).apply {
+            text = "Scanner OCR (texte extrait de ta dernière capture) :"
+            textSize = 13f; typeface = cleanFont; setTextColor(colors[4]); setPadding(12, 8, 12, 8)
+        }
+        val outBox = TextView(this).apply {
+            text = ocrResultText.ifEmpty { "Appuie sur « Scanner » pour lire ta dernière capture." }
+            textSize = 14f; typeface = cleanFont; setTextColor(colors[4])
+            background = makeRoundedBg(colors[1], alpha, 18f)
+            setPadding(20, 20, 20, 20)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 240).apply { setMargins(8, 6, 8, 12) }
+        }
+        panel.addView(info); panel.addView(outBox)
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        row.addView(makeSpecialKey("Insérer le texte", 1.3f, colors, alpha, true) {
+            if (ocrResultText.isNotBlank()) currentInputConnection?.commitText(ocrResultText, 1)
         })
-        btnRow.addView(makeSpecialKey("ABC", 0.7f, colors, alpha, false) { mode = "ALPHA"; scheduleRebuild() })
-        panel.addView(btnRow)
+        row.addView(makeSpecialKey("Rescanner", 1f, colors, alpha, false) { runOcrOnLatestImage(); scheduleRebuild() })
+        row.addView(makeSpecialKey("ABC", 0.7f, colors, alpha, false) { mode = "ALPHA"; scheduleRebuild() })
+        panel.addView(row)
     }
 
     private fun buildTextEditPanel(panel: LinearLayout, colors: IntArray, alpha: Int) {
@@ -719,24 +931,17 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
         val box = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 420)
         }
-
         when (emojiTab) {
             "EMOJI" -> {
                 try {
-                    val picker = EmojiPickerView(this).apply {
+                    val themedCtx = ContextThemeWrapper(this, com.google.android.material.R.style.Theme_Material3_Dark)
+                    val picker = EmojiPickerView(themedCtx).apply {
                         emojiGridColumns = 9
-                        setOnEmojiPickedListener { item ->
-                            feedback()
-                            commitChar(item.emoji)
-                        }
+                        setOnEmojiPickedListener { item -> feedback(); commitChar(item.emoji) }
                     }
                     box.addView(picker)
                 } catch (_: Exception) {
-                    box.addView(TextView(this).apply {
-                        text = "Sélecteur Emoji2 prêt"
-                        setTextColor(colors[4])
-                        gravity = Gravity.CENTER
-                    })
+                    box.addView(TextView(this).apply { text = "Emojis prêts"; setTextColor(colors[4]); gravity = Gravity.CENTER })
                 }
             }
             "KAOMOJI" -> {
@@ -753,7 +958,7 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
                     for (k in row) {
                         line.addView(TextView(this).apply {
                             text = k; textSize = 13f; typeface = cleanFont; gravity = Gravity.CENTER
-                            setTextColor(colors[4]); background = makeRoundedBg(colors[1], alpha, 14f)
+                            setTextColor(colors[4]); background = makeRoundedBg(colors[1], alpha, 16f)
                             setPadding(4, 22, 4, 22)
                             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(4, 4, 4, 4) }
                             setOnClickListener { feedback(); commitChar(k) }
@@ -761,8 +966,7 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
                     }
                     list.addView(line)
                 }
-                scroll.addView(list)
-                box.addView(scroll)
+                scroll.addView(list); box.addView(scroll)
             }
             "GIF", "STICKER" -> {
                 val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(12, 8, 12, 8) }
@@ -807,7 +1011,7 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
                                     resList.addView(TextView(this).apply {
                                         text = "▶ $title"
                                         textSize = 13f; setTextColor(colors[4])
-                                        background = makeRoundedBg(colors[1], alpha, 14f)
+                                        background = makeRoundedBg(colors[1], alpha, 16f)
                                         setPadding(16, 16, 16, 16)
                                         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(0, 4, 0, 4) }
                                         setOnClickListener { feedback(); commitChar("$gifUrl ") }
@@ -820,8 +1024,7 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
                     }
                 }
                 searchRow.addView(qInput); searchRow.addView(goBtn)
-                col.addView(searchRow); col.addView(resScroll)
-                box.addView(col)
+                col.addView(searchRow); col.addView(resScroll); box.addView(col)
             }
         }
         panel.addView(box)
@@ -851,23 +1054,21 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
                 val card = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
-                    background = makeRoundedBg(colors[1], alpha, 16f)
+                    background = makeRoundedBg(colors[1], alpha, 18f)
                     setPadding(16, 12, 12, 12)
-                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                        setMargins(6, 5, 6, 5)
-                    }
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(6, 5, 6, 5) }
                 }
-                if (entry.imageUri != null) {
+                if (entry.imagePath != null) {
                     val thumb = ImageView(this).apply {
                         layoutParams = LinearLayout.LayoutParams(90, 90).apply { setMargins(0, 0, 14, 0) }
                         scaleType = ImageView.ScaleType.CENTER_CROP
-                        try { setImageURI(Uri.parse(entry.imageUri)) } catch (_: Exception) {}
+                        try { setImageBitmap(BitmapFactory.decodeFile(entry.imagePath)) } catch (_: Exception) {}
                         setOnClickListener { feedback(); pasteClipEntry(entry) }
                     }
                     card.addView(thumb)
                 }
                 val contentTv = TextView(this).apply {
-                    text = if (entry.imageUri != null) (if (entry.pinned) "📌 Image épinglée" else "Image / Capture") else ((if (entry.pinned) "📌 " else "") + entry.text)
+                    text = if (entry.imagePath != null) (if (entry.pinned) "📌 Image épinglée" else "Image / Capture") else ((if (entry.pinned) "📌 " else "") + entry.text)
                     maxLines = 2; textSize = 13f; typeface = cleanFont; setTextColor(colors[4])
                     layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                     setOnClickListener { feedback(); pasteClipEntry(entry) }
@@ -878,6 +1079,8 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
                     setOnClickListener {
                         feedback()
                         entry.pinned = !entry.pinned
+                        clipHistory.sortByDescending { it.pinned }
+                        saveClipHistory()
                         scheduleRebuild()
                     }
                 }
@@ -887,17 +1090,15 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
                     setOnClickListener {
                         feedback()
                         clipHistory.remove(entry)
+                        saveClipHistory()
                         scheduleRebuild()
                     }
                 }
-                card.addView(contentTv)
-                card.addView(pinBtn)
-                card.addView(delBtn)
+                card.addView(contentTv); card.addView(pinBtn); card.addView(delBtn)
                 list.addView(card)
             }
         }
-        scroll.addView(list)
-        panel.addView(scroll)
+        scroll.addView(list); panel.addView(scroll)
         panel.addView(makeSpecialKey("ABC", 1f, colors, alpha, true) { mode = "ALPHA"; scheduleRebuild() })
     }
 
@@ -905,10 +1106,11 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
         val ic = currentInputConnection ?: return
         if (entry.text != null) {
             ic.commitText(entry.text, 1)
-        } else if (entry.imageUri != null) {
+        } else if (entry.imagePath != null) {
             try {
-                val uri = Uri.parse(entry.imageUri)
-                val info = InputContentInfo(uri, ClipDescription("Image", arrayOf("image/png", "image/jpeg")), null)
+                val file = File(entry.imagePath)
+                val uri = Uri.fromFile(file)
+                val info = InputContentInfo(uri, ClipDescription("Image", arrayOf("image/jpeg", "image/png")), null)
                 val ok = ic.commitContent(info, 1, null)
                 if (!ok) {
                     val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -918,7 +1120,8 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
             } catch (_: Exception) {}
         }
     }
-        private fun buildKeyRow(keys: List<Pair<String, String>>, colors: IntArray, alpha: Int): LinearLayout {
+
+    private fun buildKeyRow(keys: List<Pair<String, String>>, colors: IntArray, alpha: Int): LinearLayout {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
@@ -937,71 +1140,56 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
         if (isNum) {
-            row.addView(makeSpecialKey("ABC", 1.3f, colors, alpha, false) { mode = "ALPHA"; scheduleRebuild() })
-            row.addView(makeSpecialKey("1234", 1.2f, colors, alpha, false) { mode = "NUMPAD"; scheduleRebuild() })
+            row.addView(makeSpecialKey("ABC", 1.25f, colors, alpha, false) { mode = "ALPHA"; scheduleRebuild() })
+            row.addView(makeSpecialKey("1234", 1.15f, colors, alpha, false) { mode = "NUMPAD"; scheduleRebuild() })
         } else {
-            row.addView(makeSpecialKey("?123", 1.3f, colors, alpha, false) { mode = "NUM"; scheduleRebuild() })
-            row.addView(makeSpecialKey("AGLC", 1.3f, colors, alpha, mode == "AGLC") {
+            row.addView(makeSpecialKey("?123", 1.25f, colors, alpha, false) { mode = "NUM"; scheduleRebuild() })
+            row.addView(makeSpecialKey("AGLC", 1.25f, colors, alpha, mode == "AGLC") {
                 mode = if (mode == "AGLC") "ALPHA" else "AGLC"
                 scheduleRebuild()
             })
         }
-        row.addView(makeCharKey(",", "", 0.85f, colors, alpha))
-        row.addView(makeSpecialKey("😊", 0.9f, colors, alpha, false) { mode = "EMOJI"; scheduleRebuild() })
-        row.addView(makeSpaceKey(3.2f, colors, alpha))
-        row.addView(makeCharKey(".", "", 0.85f, colors, alpha))
-        row.addView(makeSpecialKey("⏎", 1.3f, colors, alpha, true) { sendEnter() })
+        row.addView(makeCharKey(",", "😊", 0.85f, colors, alpha).apply {
+            setOnLongClickListener { feedback(); mode = "EMOJI"; scheduleRebuild(); true }
+        })
+        row.addView(makeSpaceKey(4.6f, colors, alpha))
+        row.addView(makeCharKey(".", "!", 0.85f, colors, alpha))
+        row.addView(makeSpecialKey("⏎", 1.35f, colors, alpha, true) { sendEnter() })
         return row
     }
-
-    private fun makeCharKey(label: String, subLabel: String, weight: Float, colors: IntArray, alpha: Int): View {
+        private fun makeCharKey(label: String, subLabel: String, weight: Float, colors: IntArray, alpha: Int): View {
         val frame = FrameLayout(this).apply {
-            background = makeRoundedBg(colors[1], alpha, 14f)
-            layoutParams = LinearLayout.LayoutParams(0, (124 * heightScale).toInt(), weight).apply {
-                setMargins(3, 4, 3, 4)
-            }
+            background = makeRoundedBg(colors[1], alpha, 22f)
+            elevation = 3f
+            layoutParams = LinearLayout.LayoutParams(0, (124 * heightScale).toInt(), weight).apply { setMargins(4, 6, 4, 6) }
         }
         val mainTv = TextView(this).apply {
-            text = label
-            textSize = if (label.length > 1) 15f else 20f
-            typeface = lightFont
-            setTextColor(colors[4])
-            gravity = Gravity.CENTER
+            text = label; textSize = if (label.length > 1) 15f else 20f; typeface = lightFont
+            setTextColor(colors[4]); gravity = Gravity.CENTER
             layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         }
         frame.addView(mainTv)
-
         if (subLabel.isNotEmpty()) {
             val subTv = TextView(this).apply {
-                text = subLabel
-                textSize = 9.5f
-                typeface = cleanFont
-                setTextColor(Color.parseColor("#9AA0A6"))
-                gravity = Gravity.TOP or Gravity.END
-                setPadding(0, 3, 6, 0)
+                text = subLabel; textSize = 9.5f; typeface = cleanFont
+                setTextColor(Color.parseColor("#9AA0A6")); gravity = Gravity.TOP or Gravity.END
+                setPadding(0, 4, 7, 0)
                 layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             }
             frame.addView(subTv)
         }
-
         frame.setOnClickListener { feedback(); commitChar(label) }
-        if (subLabel.isNotEmpty()) {
-            frame.setOnLongClickListener { feedback(); commitChar(subLabel); true }
-        }
+        if (subLabel.isNotEmpty()) frame.setOnLongClickListener { feedback(); commitChar(subLabel); true }
         return frame
     }
 
     private fun makeSpecialKey(label: String, weight: Float, colors: IntArray, alpha: Int, accent: Boolean, onClick: () -> Unit): TextView {
         return TextView(this).apply {
-            text = label
-            textSize = if (label.length > 2) 13f else 17f
-            typeface = cleanFont
-            setTextColor(colors[4])
-            gravity = Gravity.CENTER
-            background = makeRoundedBg(if (accent) colors[3] else colors[2], alpha, 14f)
-            layoutParams = LinearLayout.LayoutParams(0, (124 * heightScale).toInt(), weight).apply {
-                setMargins(3, 4, 3, 4)
-            }
+            text = label; textSize = if (label.length > 2) 13f else 17f; typeface = cleanFont
+            setTextColor(colors[4]); gravity = Gravity.CENTER
+            background = makeRoundedBg(if (accent) colors[3] else colors[2], alpha, 22f)
+            elevation = 3f
+            layoutParams = LinearLayout.LayoutParams(0, (124 * heightScale).toInt(), weight).apply { setMargins(4, 6, 4, 6) }
             setOnClickListener { feedback(); onClick() }
         }
     }
@@ -1018,15 +1206,11 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
     private fun makeVectorIcon(type: String, color: Int): Drawable {
         return object : Drawable() {
             private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                this.color = color
-                style = Paint.Style.STROKE
-                strokeWidth = 3.2f
-                strokeCap = Paint.Cap.ROUND
-                strokeJoin = Paint.Join.ROUND
+                this.color = color; style = Paint.Style.STROKE; strokeWidth = 3.2f
+                strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
             }
             override fun draw(c: Canvas) {
-                val cx = bounds.width() / 2f
-                val cy = bounds.height() / 2f
+                val cx = bounds.width() / 2f; val cy = bounds.height() / 2f
                 when (type) {
                     "GRID" -> {
                         val r = 6f
@@ -1053,44 +1237,32 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
             override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
         }
     }
-        private fun makeOneHandSideBar(colors: IntArray, isLeft: Boolean): LinearLayout {
+
+    private fun makeOneHandSideBar(colors: IntArray, isLeft: Boolean): LinearLayout {
         return LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setPadding(8, 8, 8, 8)
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setPadding(8, 8, 8, 8)
             addView(makeSpecialKey("⛶", 1f, colors, 255, false) { oneHandMode = 0; scheduleRebuild() })
             addView(makeSpecialKey(if (isLeft) "→" else "←", 1f, colors, 255, false) {
-                oneHandMode = if (isLeft) 2 else 1
-                scheduleRebuild()
+                oneHandMode = if (isLeft) 2 else 1; scheduleRebuild()
             })
         }
     }
 
     private fun makeSpaceKey(weight: Float, colors: IntArray, alpha: Int): TextView {
-        var downX = 0f
-        var moved = false
-        var lastSpaceTime = 0L
+        var downX = 0f; var moved = false; var lastSpaceTime = 0L
         return TextView(this).apply {
-            text = "AGLC • FR/EN"
-            textSize = 12f
-            typeface = cleanFont
-            setTextColor(Color.parseColor("#9AA0A6"))
-            gravity = Gravity.CENTER
-            background = makeRoundedBg(colors[1], alpha, 14f)
-            layoutParams = LinearLayout.LayoutParams(0, (124 * heightScale).toInt(), weight).apply {
-                setMargins(3, 4, 3, 4)
-            }
+            text = "AGLC • FR/EN"; textSize = 12f; typeface = cleanFont
+            setTextColor(Color.parseColor("#9AA0A6")); gravity = Gravity.CENTER
+            background = makeRoundedBg(colors[1], alpha, 22f); elevation = 3f
+            layoutParams = LinearLayout.LayoutParams(0, (124 * heightScale).toInt(), weight).apply { setMargins(4, 6, 4, 6) }
             setOnTouchListener { _, ev ->
                 when (ev.action) {
                     MotionEvent.ACTION_DOWN -> { downX = ev.x; moved = false; true }
                     MotionEvent.ACTION_MOVE -> {
                         val dx = ev.x - downX
                         if (kotlin.math.abs(dx) > 28f) {
-                            moved = true
-                            downX = ev.x
-                            feedback()
-                            val code = if (dx > 0) KeyEvent.KEYCODE_DPAD_RIGHT else KeyEvent.KEYCODE_DPAD_LEFT
-                            sendDownUpKeyEvents(code)
+                            moved = true; downX = ev.x; feedback()
+                            sendDownUpKeyEvents(if (dx > 0) KeyEvent.KEYCODE_DPAD_RIGHT else KeyEvent.KEYCODE_DPAD_LEFT)
                         }
                         true
                     }
@@ -1104,10 +1276,9 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
                                 currentInputConnection?.commitText(". ", 1)
                                 if (shiftState == 0) shiftState = 1
                             } else {
-                                currentInputConnection?.commitText(" ", 1)
+                                commitChar(" ")
                             }
                             lastSpaceTime = now
-                            scheduleRebuild()
                         }
                         true
                     }
@@ -1116,28 +1287,18 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
             }
         }
     }
-
-    private fun makeBackspaceKey(weight: Float, colors: IntArray, alpha: Int): TextView {
+        private fun makeBackspaceKey(weight: Float, colors: IntArray, alpha: Int): TextView {
         return TextView(this).apply {
-            text = "⌫"
-            textSize = 18f
-            typeface = cleanFont
-            setTextColor(colors[4])
-            gravity = Gravity.CENTER
-            background = makeRoundedBg(colors[2], alpha, 14f)
-            layoutParams = LinearLayout.LayoutParams(0, (124 * heightScale).toInt(), weight).apply {
-                setMargins(3, 4, 3, 4)
-            }
+            text = "⌫"; textSize = 18f; typeface = cleanFont; setTextColor(colors[4]); gravity = Gravity.CENTER
+            background = makeRoundedBg(colors[2], alpha, 22f); elevation = 3f
+            layoutParams = LinearLayout.LayoutParams(0, (124 * heightScale).toInt(), weight).apply { setMargins(4, 6, 4, 6) }
             setOnTouchListener { _, ev ->
                 when (ev.action) {
                     MotionEvent.ACTION_DOWN -> {
                         feedback()
                         deleteOneChar()
                         deleteRunnable = object : Runnable {
-                            override fun run() {
-                                deleteOneChar()
-                                handler.postDelayed(this, 65)
-                            }
+                            override fun run() { deleteOneChar(); handler.postDelayed(this, 65) }
                         }
                         handler.postDelayed(deleteRunnable!!, 380)
                         true
@@ -1155,6 +1316,12 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
 
     private fun deleteOneChar() {
         val ic = currentInputConnection ?: return
+        val selected = ic.getSelectedText(0)?.toString()
+        if (!selected.isNullOrEmpty()) {
+            lastDeletedText = selected
+            ic.commitText("", 1)
+            return
+        }
         val before = ic.getTextBeforeCursor(1, 0)?.toString() ?: ""
         if (before.isNotEmpty()) {
             lastDeletedText = before + (lastDeletedText ?: "")
@@ -1164,17 +1331,62 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
 
     private fun commitChar(ch: String) {
         val ic = currentInputConnection ?: return
-        if (ch == " " || ch == "." || ch == "," || ch == "!" || ch == "?") learnCurrentWord()
+        if (ch == " " || ch == "." || ch == "," || ch == "!" || ch == "?") {
+            learnCurrentWord()
+            if (translateBarActive && (ch == " " || ch == "." || ch == "!" || ch == "?")) {
+                ic.commitText(ch, 1)
+                triggerLiveTranslation()
+                if (shiftState == 1) shiftState = 0
+                scheduleRebuild()
+                return
+            }
+        }
         ic.commitText(ch, 1)
         if (shiftState == 1) shiftState = 0
         scheduleRebuild()
     }
 
-    private fun learnCurrentWord() {
+    private fun triggerLiveTranslation() {
+        val ic = currentInputConnection ?: return
+        val raw = ic.getTextBeforeCursor(250, 0)?.toString()?.trim() ?: return
+        if (raw.isEmpty()) return
+        val sl = translateLangs[srcLangIdx].second
+        val tl = translateLangs[tgtLangIdx].second
+        ioExecutor.execute {
+            try {
+                val q = URLEncoder.encode(raw, "UTF-8")
+                val url = URL("https://googleapis.com")
+                val conn = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    setRequestProperty("User-Agent", "Mozilla/5.0")
+                    connectTimeout = 5000
+                    readTimeout = 5000
+                }
+                val body = conn.inputStream.bufferedReader().readText()
+                val arr = JSONArray(body).getJSONArray(0)
+                val sb = StringBuilder()
+                for (i in 0 until arr.length()) sb.append(arr.getJSONArray(i).getString(0))
+                val translated = sb.toString().trim()
+                if (translated.isNotEmpty()) {
+                    handler.post {
+                        val cur = currentInputConnection?.getTextBeforeCursor(250, 0)?.toString() ?: ""
+                        if (cur.trim() == raw) {
+                            currentInputConnection?.deleteSurroundingText(cur.length, 0)
+                            currentInputConnection?.commitText("$translated ", 1)
+                        }
+                    }
+                }
+            } catch (_: Exception) {}
+        }
+    }
+        private fun learnCurrentWord() {
         if (incognito) return
         val w = getCurrentWordPrefix().trim().lowercase()
-        if (w.length >= 2 && learnedWords.add(w)) {
-            prefs.edit().putStringSet("learned_words", learnedWords).apply()
+        if (w.length >= 2) {
+            previousCommittedWord = w
+            wordFreq[w] = (wordFreq[w] ?: 0) + 1
+            val encoded = wordFreq.entries.sortedByDescending { it.value }.take(150).joinToString("|") { "${it.key}:${it.value}" }
+            prefs.edit().putString("word_freq", encoded).apply()
         }
     }
 
@@ -1207,17 +1419,24 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
 
     private fun computeSuggestions(): List<String> {
         val prefix = getCurrentWordPrefix()
-        if (prefix.isEmpty()) return listOf("Bonjour", "C'est", "Mbə̀lì")
+        if (prefix.isEmpty()) {
+            val next = defaultNextWords[previousCommittedWord]
+            if (next != null) return next
+            val topFreq = wordFreq.entries.sortedByDescending { it.value }.map { it.key }.take(3)
+            if (topFreq.size == 3) return topFreq
+            return listOf("Bonjour", "C'est", "Óliá'á")
+        }
         val low = prefix.lowercase()
         val shortcuts = mutableMapOf<String, String>()
-        val raw = prefs.getString("custom_shortcuts", "aglc=Alphabet Général des Langues Camerounaises|mb=Mbə̀lì") ?: ""
+        val raw = prefs.getString("custom_shortcuts", "aglc=Alphabet Général des Langues Camerounaises|ol=Óliá'á") ?: ""
         for (entry in raw.split("|")) {
             val p = entry.split("=", limit = 2)
             if (p.size == 2 && p[0].isNotBlank()) shortcuts[p[0]] = p[1]
         }
         val res = mutableListOf<String>()
         shortcuts[low]?.let { res.add(it) }
-        for (w in (learnedWords + baseWords)) {
+        val sortedPool = wordFreq.entries.sortedByDescending { it.value }.map { it.key } + baseWords
+        for (w in sortedPool) {
             if (w.startsWith(low) && w != low && !res.contains(w)) {
                 val formatted = if (prefix[0].isUpperCase()) w.replaceFirstChar { it.uppercase() } else w
                 res.add(formatted)
@@ -1233,6 +1452,8 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
         val prefix = getCurrentWordPrefix()
         if (prefix.isNotEmpty()) ic.deleteSurroundingText(prefix.length, 0)
         ic.commitText("$word ", 1)
+        previousCommittedWord = word.lowercase()
+        wordFreq[previousCommittedWord] = (wordFreq[previousCommittedWord] ?: 0) + 1
         scheduleRebuild()
     }
 
@@ -1247,6 +1468,7 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
             Toast.makeText(this, "Reconnaissance vocale indisponible", Toast.LENGTH_SHORT).show()
             return
         }
+        partialSpokenLength = 0
         speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
             setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(p: Bundle?) { isListening = true; scheduleRebuild() }
@@ -1255,19 +1477,31 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
                 override fun onBufferReceived(b: ByteArray?) {}
                 override fun onEndOfSpeech() { isListening = false; scheduleRebuild() }
                 override fun onError(e: Int) { isListening = false; scheduleRebuild() }
+                override fun onPartialResults(p: Bundle?) {
+                    val partial = p?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull() ?: return
+                    if (partial.isNotEmpty()) {
+                        if (partialSpokenLength > 0) currentInputConnection?.deleteSurroundingText(partialSpokenLength, 0)
+                        currentInputConnection?.commitText(partial, 1)
+                        partialSpokenLength = partial.length
+                    }
+                }
                 override fun onResults(results: Bundle?) {
                     isListening = false
                     val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
-                    if (!spoken.isNullOrBlank()) currentInputConnection?.commitText("$spoken ", 1)
+                    if (!spoken.isNullOrBlank()) {
+                        if (partialSpokenLength > 0) currentInputConnection?.deleteSurroundingText(partialSpokenLength, 0)
+                        currentInputConnection?.commitText("$spoken ", 1)
+                    }
+                    partialSpokenLength = 0
                     scheduleRebuild()
                 }
-                override fun onPartialResults(p: Bundle?) {}
                 override fun onEvent(t: Int, p: Bundle?) {}
             })
         }
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "fr-FR")
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
         }
         speechRecognizer?.startListening(intent)
     }
@@ -1280,4 +1514,3 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
         }
     }
 }
-

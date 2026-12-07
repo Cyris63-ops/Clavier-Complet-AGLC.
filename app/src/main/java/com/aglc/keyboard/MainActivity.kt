@@ -146,4 +146,186 @@ class MainActivity : AppCompatActivity() {
         c2.addView(alphaLabel)
         c2.addView(alphaSeek)
         root.addView(c2)
-        
+                // Carte 3 : Vibration, Son & Taille
+        val c3 = makeCard()
+        c3.addView(makeSectionTitle("3. Sensations & Taille"))
+        val hapticSwitch = Switch(this).apply {
+            text = "Vibration au toucher (Haptique)"
+            setTextColor(Color.WHITE)
+            isChecked = prefs.getBoolean("haptic_enabled", true)
+            setOnCheckedChangeListener { _, checked -> prefs.edit().putBoolean("haptic_enabled", checked).apply() }
+        }
+        val hapticLabel = TextView(this).apply {
+            text = "Intensité vibration : ${prefs.getInt("haptic_ms", 16)} ms"
+            textSize = 13f
+            setTextColor(Color.parseColor("#BDC1C6"))
+        }
+        val hapticSeek = SeekBar(this).apply {
+            max = 50
+            progress = prefs.getInt("haptic_ms", 16)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar?, p: Int, f: Boolean) {
+                    hapticLabel.text = "Intensité vibration : $p ms"
+                    prefs.edit().putInt("haptic_ms", p).apply()
+                }
+                override fun onStartTrackingTouch(s: SeekBar?) {}
+                override fun onStopTrackingTouch(s: SeekBar?) {}
+            })
+        }
+        val soundSwitch = Switch(this).apply {
+            text = "Son de clic des touches"
+            setTextColor(Color.WHITE)
+            isChecked = prefs.getBoolean("sound_enabled", false)
+            setOnCheckedChangeListener { _, checked -> prefs.edit().putBoolean("sound_enabled", checked).apply() }
+        }
+        c3.addView(hapticSwitch)
+        c3.addView(hapticLabel)
+        c3.addView(hapticSeek)
+        c3.addView(soundSwitch)
+        root.addView(c3)
+
+        // Carte 4 : Presse-papiers & API GIF/Stickers
+        val c4 = makeCard()
+        c4.addView(makeSectionTitle("4. Presse-papiers & API GIF/Stickers"))
+        val expireLabel = TextView(this).apply {
+            val cur = prefs.getInt("clip_expire_min", 10)
+            text = if (cur == 0) "Suppression auto non-épinglés : Jamais" else "Suppression auto non-épinglés : après $cur min"
+            textSize = 13f
+            setTextColor(Color.parseColor("#BDC1C6"))
+        }
+        val expireSeek = SeekBar(this).apply {
+            max = 60
+            progress = prefs.getInt("clip_expire_min", 10)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar?, p: Int, f: Boolean) {
+                    expireLabel.text = if (p == 0) "Suppression auto non-épinglés : Jamais" else "Suppression auto non-épinglés : après $p min"
+                    prefs.edit().putInt("clip_expire_min", p).apply()
+                }
+                override fun onStartTrackingTouch(s: SeekBar?) {}
+                override fun onStopTrackingTouch(s: SeekBar?) {}
+            })
+        }
+        val giphyInput = EditText(this).apply {
+            hint = "Clé API Giphy gratuite (https://giphy.com)"
+            setText(prefs.getString("giphy_api_key", ""))
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.GRAY)
+        }
+        c4.addView(expireLabel)
+        c4.addView(expireSeek)
+        c4.addView(giphyInput)
+        c4.addView(makeButton("Enregistrer la clé Giphy", "#007A5E") {
+            prefs.edit().putString("giphy_api_key", giphyInput.text.toString().trim()).apply()
+            Toast.makeText(this@MainActivity, "Clé Giphy enregistrée !", Toast.LENGTH_SHORT).show()
+        })
+        root.addView(c4)
+
+        // Carte 5 : Raccourcis & Zone de test
+        val c5 = makeCard()
+        c5.addView(makeSectionTitle("5. Raccourcis & Zone de test"))
+        val keyInput = EditText(this).apply { hint = "Abréviation (ex: ol)"; setTextColor(Color.WHITE); setHintTextColor(Color.GRAY) }
+        val valInput = EditText(this).apply { hint = "Texte complet (ex: Óliá'á)"; setTextColor(Color.WHITE); setHintTextColor(Color.GRAY) }
+        shortcutsContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        refreshShortcutsUI()
+        c5.addView(keyInput)
+        c5.addView(valInput)
+        c5.addView(makeButton("Ajouter le raccourci", "#007A5E") {
+            val k = keyInput.text.toString().trim().lowercase()
+            val v = valInput.text.toString().trim()
+            if (k.isNotEmpty() && v.isNotEmpty()) {
+                val map = loadShortcuts().toMutableMap()
+                map[k] = v
+                saveShortcuts(map)
+                keyInput.setText("")
+                valInput.setText("")
+                refreshShortcutsUI()
+            }
+        })
+        c5.addView(shortcutsContainer)
+
+        val testBox = EditText(this).apply {
+            hint = "Tape ici pour tester (Óliá'á, ǿ̧, ɤ, ə, ɓ, ŋ)..."
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.GRAY)
+            textSize = 18f
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            minLines = 3
+            gravity = Gravity.TOP or Gravity.START
+            setBackgroundColor(Color.parseColor("#14161D"))
+            setPadding(24, 24, 24, 24)
+        }
+        c5.addView(testBox)
+        root.addView(c5)
+
+        scroll.addView(root)
+        setContentView(scroll)
+    }
+
+    private fun makeCard(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        background = GradientDrawable().apply {
+            setColor(Color.parseColor("#181A20"))
+            cornerRadius = 28f
+        }
+        setPadding(28, 24, 28, 28)
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { setMargins(0, 0, 0, 24) }
+    }
+
+    private fun makeSectionTitle(label: String): TextView = TextView(this).apply {
+        text = label
+        textSize = 16f
+        setTypeface(null, Typeface.BOLD)
+        setTextColor(Color.parseColor("#FCD116"))
+        setPadding(0, 0, 0, 14)
+    }
+
+    private fun makeButton(label: String, bgHex: String, onClick: () -> Unit): Button = Button(this).apply {
+        text = label
+        setTextColor(Color.WHITE)
+        background = GradientDrawable().apply {
+            setColor(Color.parseColor(bgHex))
+            cornerRadius = 20f
+        }
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { setMargins(0, 0, 0, 14) }
+        setOnClickListener { onClick() }
+    }
+
+    private fun loadShortcuts(): Map<String, String> {
+        val raw = prefs.getString("custom_shortcuts", "aglc=Alphabet Général des Langues Camerounaises|ol=Óliá'á") ?: ""
+        return raw.split("|").mapNotNull {
+            val parts = it.split("=", limit = 2)
+            if (parts.size == 2 && parts[0].isNotBlank()) parts[0] to parts[1] else null
+        }.toMap()
+    }
+
+    private fun saveShortcuts(map: Map<String, String>) {
+        val encoded = map.entries.joinToString("|") { "${it.key}=${it.value}" }
+        prefs.edit().putString("custom_shortcuts", encoded).apply()
+    }
+
+    private fun refreshShortcutsUI() {
+        shortcutsContainer.removeAllViews()
+        for ((k, v) in loadShortcuts()) {
+            val row = TextView(this).apply {
+                text = "• $k  →  $v   (appuie pour supprimer)"
+                textSize = 13f
+                setTextColor(Color.parseColor("#BDC1C6"))
+                setPadding(0, 6, 0, 6)
+                setOnClickListener {
+                    val m = loadShortcuts().toMutableMap()
+                    m.remove(k)
+                    saveShortcuts(m)
+                    refreshShortcutsUI()
+                }
+            }
+            shortcutsContainer.addView(row)
+        }
+    }
+}
+

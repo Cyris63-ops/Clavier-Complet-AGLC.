@@ -35,3 +35,4 @@ dependencies {
     implementation("com.google.android.material:material:1.11.0")
 implementation("androidx.emoji2:emoji2-emojipicker:1.5.0")
 }
+implementation("com.google.mlkit:text-recognition:16.0.1")

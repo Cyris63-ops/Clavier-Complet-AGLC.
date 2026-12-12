@@ -1535,7 +1535,7 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
         ioExecutor.execute {
             try {
                 val q = URLEncoder.encode(raw, "UTF-8")
-                val url = URL("https://translate.googleapis.com"/translate_a/single?client=gtx&sl=$sl&tl=$tl&dt=t&q=$q)
+                val url = URL("https://translate.googleapis.com"/translate_a/single?client=${"gtx"}&sl=$sl&tl=$tl&dt=t&q=$q)
                 val conn = (url.openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
                     setRequestProperty("User-Agent", "Mozilla/5.0")

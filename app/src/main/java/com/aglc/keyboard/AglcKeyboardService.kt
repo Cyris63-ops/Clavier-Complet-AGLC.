@@ -1639,9 +1639,15 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
         scheduleRebuild()
     }
 
-    private fun toggleVoiceInput() {
+        private fun toggleVoiceInput() {
+        if (ContextCompat.checkSelfPermission(this, android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            Toast.makeText(this, "Autorise le microphone dans l'appli Clavier AGLC !", Toast.LENGTH_LONG).show()
+            startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            return
+        }
         if (isListening) {
             speechRecognizer?.stopListening()
+            currentInputConnection?.finishComposingText()
             isListening = false
             scheduleRebuild()
             return
@@ -1650,7 +1656,6 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
             Toast.makeText(this, "Reconnaissance vocale indisponible", Toast.LENGTH_SHORT).show()
             return
         }
-        partialSpokenLength = 0
         speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
             setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(p: Bundle?) { isListening = true; scheduleRebuild() }
@@ -1658,23 +1663,25 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
                 override fun onRmsChanged(r: Float) {}
                 override fun onBufferReceived(b: ByteArray?) {}
                 override fun onEndOfSpeech() { isListening = false; scheduleRebuild() }
-                override fun onError(e: Int) { isListening = false; scheduleRebuild() }
+                override fun onError(e: Int) {
+                    isListening = false
+                    currentInputConnection?.finishComposingText()
+                    scheduleRebuild()
+                }
                 override fun onPartialResults(p: Bundle?) {
                     val partial = p?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull() ?: return
                     if (partial.isNotEmpty()) {
-                        if (partialSpokenLength > 0) currentInputConnection?.deleteSurroundingText(partialSpokenLength, 0)
-                        currentInputConnection?.commitText(partial, 1)
-                        partialSpokenLength = partial.length
+                        currentInputConnection?.setComposingText(partial, 1)
                     }
                 }
                 override fun onResults(results: Bundle?) {
                     isListening = false
                     val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
                     if (!spoken.isNullOrBlank()) {
-                        if (partialSpokenLength > 0) currentInputConnection?.deleteSurroundingText(partialSpokenLength, 0)
                         currentInputConnection?.commitText("$spoken ", 1)
+                    } else {
+                        currentInputConnection?.finishComposingText()
                     }
-                    partialSpokenLength = 0
                     scheduleRebuild()
                 }
                 override fun onEvent(t: Int, p: Bundle?) {}

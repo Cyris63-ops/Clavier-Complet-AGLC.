@@ -38,10 +38,11 @@ class MainActivity : AppCompatActivity() {
     private val requestMediaPerm = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         val msg = if (granted) "Accès aux captures d'écran activé !" else "Permission refusée"
         Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+    }
+    
     private val requestAudioPerm = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
     val msg = if (granted) "Microphone activé pour la dictée vocale !" else "Permission micro refusée"
     Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
-    }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

@@ -27,6 +27,7 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputContentInfo
 import android.view.inputmethod.InputMethodManager
@@ -66,6 +67,7 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
     private var srcLangIdx = 0
     private var tgtLangIdx = 1
     private var lastInjectedTranslation = ""
+    private var translateInputBuffer = ""
     private var toolsPage = 0
     private var emojiTab = "EMOJI" // EMOJI, GIF, STICKER, KAOMOJI
     private var shiftState = 1 // 0=min, 1=Maj, 2=CapsLock
@@ -606,10 +608,10 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
         return topBar
     }
 
-    private fun buildLiveTranslateBar(colors: IntArray, alpha: Int): LinearLayout {
+        private fun buildLiveTranslateBar(colors: IntArray, alpha: Int): LinearLayout {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(8, 6, 8, 4)
+            setPadding(8, 6, 8, 6)
         }
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -622,6 +624,7 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
             setPadding(14, 6, 14, 6)
             setOnClickListener {
                 translateBarActive = false
+                translateInputBuffer = ""
                 lastInjectedTranslation = ""
                 scheduleRebuild()
             }
@@ -635,10 +638,7 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
             background = makeRoundedBg(colors[2], alpha, 16f)
             setPadding(12, 10, 12, 10)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            setOnClickListener {
-                srcLangIdx = (srcLangIdx + 1) % translateLangs.size
-                scheduleRebuild()
-            }
+            setOnClickListener { showLangPickerDialog(isSource = true) }
         }
         val swapBtn = TextView(this).apply {
             text = "⇄"
@@ -663,24 +663,68 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
             background = makeRoundedBg(colors[2], alpha, 16f)
             setPadding(12, 10, 12, 10)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            setOnClickListener {
-                tgtLangIdx = (tgtLangIdx + 1) % translateLangs.size
-                if (tgtLangIdx == 0) tgtLangIdx = 1
-                scheduleRebuild()
-            }
+            setOnClickListener { showLangPickerDialog(isSource = false) }
         }
         header.addView(backBtn); header.addView(srcBtn); header.addView(swapBtn); header.addView(tgtBtn)
         box.addView(header)
 
-        val statusTv = TextView(this).apply {
-            text = "Tape ton texte ci-dessous (les touches écrivent dans ta boîte de traduction)..."
-            textSize = 11.5f
-            setTextColor(Color.parseColor("#8AB4F8"))
-            setPadding(16, 6, 16, 4)
+        val inputCard = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = makeRoundedBg(colors[1], alpha, 20f)
+            setPadding(18, 12, 14, 12)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                setMargins(6, 8, 6, 2)
+            }
         }
-        box.addView(statusTv)
+        val draftTv = TextView(this).apply {
+            text = if (translateInputBuffer.isEmpty()) "Écris ici pour traduire en direct..." else "$translateInputBuffer|"
+            textSize = 14f
+            typeface = cleanFont
+            setTextColor(if (translateInputBuffer.isEmpty()) Color.parseColor("#9AA0A6") else colors[4])
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val clearBtn = TextView(this).apply {
+            text = "✕"
+            textSize = 14f
+            setTextColor(Color.parseColor("#9AA0A6"))
+            setPadding(12, 4, 6, 4)
+            setOnClickListener {
+                translateInputBuffer = ""
+                lastInjectedTranslation = ""
+                scheduleRebuild()
+            }
+        }
+        inputCard.addView(draftTv)
+        if (translateInputBuffer.isNotEmpty()) inputCard.addView(clearBtn)
+        box.addView(inputCard)
         return box
     }
+
+    private fun showLangPickerDialog(isSource: Boolean) {
+        try {
+            val names = translateLangs.map { it.first }.toTypedArray()
+            val checked = if (isSource) srcLangIdx else tgtLangIdx
+            val dlg = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle(if (isSource) "Traduire depuis" else "Traduire en")
+                .setSingleChoiceItems(names, checked) { dialog, which ->
+                    if (isSource) srcLangIdx = which else tgtLangIdx = if (which == 0) 1 else which
+                    dialog.dismiss()
+                    scheduleRebuild()
+                }
+                .create()
+            dlg.window?.let { w ->
+                w.setType(WindowManager.LayoutParams.TYPE_APPLICATION_ATTACHED_DIALOG)
+                w.attributes.token = rootContainer.windowToken
+            }
+            dlg.show()
+        } catch (_: Exception) {
+            if (isSource) srcLangIdx = (srcLangIdx + 1) % translateLangs.size
+            else tgtLangIdx = ((tgtLangIdx + 1) % translateLangs.size).coerceAtLeast(1)
+            scheduleRebuild()
+        }
+    }
+
         private fun buildAlphaLayout(panel: LinearLayout, colors: IntArray, alpha: Int) {
         val r1 = listOf(
             "a" to "1", "z" to "2", "e" to "3", "r" to "4", "t" to "5",

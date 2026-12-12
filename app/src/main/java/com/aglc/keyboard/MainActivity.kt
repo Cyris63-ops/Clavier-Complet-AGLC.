@@ -38,6 +38,10 @@ class MainActivity : AppCompatActivity() {
     private val requestMediaPerm = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         val msg = if (granted) "Accès aux captures d'écran activé !" else "Permission refusée"
         Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+    private val requestAudioPerm = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+    val msg = if (granted) "Microphone activé pour la dictée vocale !" else "Permission micro refusée"
+    Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+    }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -79,13 +83,21 @@ class MainActivity : AppCompatActivity() {
         c1.addView(makeButton("Autoriser les captures dans le presse-papiers", "#2E3038") {
             val perm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 Manifest.permission.READ_MEDIA_IMAGES
-            } else {
+            } else { 
+                        
                 Manifest.permission.READ_EXTERNAL_STORAGE
             }
             if (ContextCompat.checkSelfPermission(this, perm) == PackageManager.PERMISSION_GRANTED) {
                 Toast.makeText(this, "Déjà autorisé !", Toast.LENGTH_SHORT).show()
             } else {
                 requestMediaPerm.launch(perm)
+            }
+        })
+        c1.addView(makeButton("Autoriser le microphone (Dictée vocale)", "#2E3038") {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                Toast.makeText(this, "Microphone déjà autorisé !", Toast.LENGTH_SHORT).show()
+            } else {
+                requestAudioPerm.launch(Manifest.permission.RECORD_AUDIO)
             }
         })
         root.addView(c1)

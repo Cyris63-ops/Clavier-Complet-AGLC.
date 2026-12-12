@@ -993,7 +993,7 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
     }
         private fun buildEmojiPanel(panel: LinearLayout, colors: IntArray, alpha: Int) {
         val box = FrameLayout(this).apply {
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 420)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 560)
         }
         when (emojiTab) {
             "EMOJI" -> {
@@ -1093,15 +1093,23 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
         }
         panel.addView(box)
 
-        val btm = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        btm.addView(makeSpecialKey("ABC", 1.1f, colors, alpha, false) { mode = "ALPHA"; scheduleRebuild() })
-        btm.addView(makeSpecialKey("😊", 1f, colors, alpha, emojiTab == "EMOJI") { emojiTab = "EMOJI"; scheduleRebuild() })
-        btm.addView(makeSpecialKey("GIF", 1f, colors, alpha, emojiTab == "GIF") { emojiTab = "GIF"; scheduleRebuild() })
-        btm.addView(makeSpecialKey("🖼️", 1f, colors, alpha, emojiTab == "STICKER") { emojiTab = "STICKER"; scheduleRebuild() })
-        btm.addView(makeSpecialKey(":-)", 1f, colors, alpha, emojiTab == "KAOMOJI") { emojiTab = "KAOMOJI"; scheduleRebuild() })
-        btm.addView(makeBackspaceKey(1.1f, colors, alpha))
-        panel.addView(btm)
+                val btm = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val hSmall = 86
+        fun miniTab(lbl: String, w: Float, act: Boolean, click: () -> Unit): TextView {
+            return makeSpecialKey(lbl, w, colors, alpha, act, click).apply {
+                layoutParams = LinearLayout.LayoutParams(0, hSmall, w).apply { setMargins(4, 4, 4, 4) }
+            }
         }
+        btm.addView(miniTab("ABC", 1.1f, false) { mode = "ALPHA"; scheduleRebuild() })
+        btm.addView(miniTab("😊", 1f, emojiTab == "EMOJI") { emojiTab = "EMOJI"; scheduleRebuild() })
+        btm.addView(miniTab("GIF", 1f, emojiTab == "GIF") { emojiTab = "GIF"; scheduleRebuild() })
+        btm.addView(miniTab("🖼️", 1f, emojiTab == "STICKER") { emojiTab = "STICKER"; scheduleRebuild() })
+        btm.addView(miniTab(":-)", 1f, emojiTab == "KAOMOJI") { emojiTab = "KAOMOJI"; scheduleRebuild() })
+        btm.addView(makeBackspaceKey(1.1f, colors, alpha).apply {
+            layoutParams = LinearLayout.LayoutParams(0, hSmall, 1.1f).apply { setMargins(4, 4, 4, 4) }
+        })
+        panel.addView(btm)
+    }
             private fun buildClipboardPanel(panel: LinearLayout, colors: IntArray, alpha: Int) {
         purgeExpiredClips()
         val scroll = ScrollView(this).apply {
@@ -1267,7 +1275,7 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
         }
     }
 
-    private fun makeVectorIcon(type: String, color: Int): Drawable {
+        private fun makeVectorIcon(type: String, color: Int): Drawable {
         return object : Drawable() {
             private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 this.color = color; style = Paint.Style.STROKE; strokeWidth = 3.2f
@@ -1291,6 +1299,49 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
                         c.drawRoundRect(cx - 6, cy - 15, cx + 6, cy + 3, 6f, 6f, p)
                         c.drawArc(cx - 12, cy - 8, cx + 12, cy + 10, 0f, 180f, false, p)
                         c.drawLine(cx, cy + 10, cx, cy + 17, p)
+                    }
+                    "HEIGHT_UP", "HEIGHT_DOWN" -> {
+                        c.drawRect(cx - 14, cy - 11, cx + 14, cy + 11, p)
+                        c.drawLine(cx, cy - 6, cx, cy + 6, p)
+                        if (type == "HEIGHT_UP") c.drawLine(cx - 6, cy, cx + 6, cy, p)
+                    }
+                    "SETTINGS" -> {
+                        c.drawCircle(cx, cy, 7f, p)
+                        c.drawCircle(cx, cy, 14f, p)
+                    }
+                    "FLOAT" -> {
+                        c.drawRoundRect(cx - 15, cy - 12, cx + 15, cy + 8, 5f, 5f, p)
+                        c.drawLine(cx - 6, cy + 14, cx + 6, cy + 14, p)
+                    }
+                    "EDIT" -> {
+                        c.drawLine(cx - 10, cy - 7, cx - 16, cy, p); c.drawLine(cx - 16, cy, cx - 10, cy + 7, p)
+                        c.drawLine(cx, cy - 11, cx, cy + 11, p)
+                        c.drawLine(cx + 10, cy - 7, cx + 16, cy, p); c.drawLine(cx + 16, cy, cx + 10, cy + 7, p)
+                    }
+                    "ONEHAND" -> {
+                        c.drawRect(cx - 12, cy - 15, cx + 12, cy + 15, p)
+                        c.drawRect(cx - 3, cy - 2, cx + 12, cy + 15, p)
+                    }
+                    "GIF_OPEN" -> c.drawRoundRect(cx - 15, cy - 11, cx + 15, cy + 11, 6f, 6f, p)
+                    "TRANSLATE" -> {
+                        c.drawRect(cx - 15, cy - 13, cx + 2, cy + 4, p)
+                        c.drawRect(cx - 2, cy - 4, cx + 15, cy + 13, p)
+                    }
+                    "OCR" -> {
+                        c.drawLine(cx - 14, cy - 6, cx - 14, cy - 14, p); c.drawLine(cx - 14, cy - 14, cx - 6, cy - 14, p)
+                        c.drawLine(cx + 6, cy - 14, cx + 14, cy - 14, p); c.drawLine(cx + 14, cy - 14, cx + 14, cy - 6, p)
+                        c.drawLine(cx - 14, cy + 6, cx - 14, cy + 14, p); c.drawLine(cx - 14, cy + 14, cx - 6, cy + 14, p)
+                        c.drawLine(cx + 6, cy + 14, cx + 14, cy + 14, p); c.drawLine(cx + 14, cy + 14, cx + 14, cy + 6, p)
+                    }
+                    "LANG" -> {
+                        c.drawCircle(cx, cy, 14f, p)
+                        c.drawLine(cx - 14, cy, cx + 14, cy, p)
+                        c.drawLine(cx, cy - 14, cx, cy + 14, p)
+                    }
+                    "UNDO" -> {
+                        c.drawArc(cx - 12, cy - 8, cx + 12, cy + 12, 180f, 180f, false, p)
+                        c.drawLine(cx - 12, cy + 2, cx - 17, cy - 4, p)
+                        c.drawLine(cx - 12, cy + 2, cx - 6, cy - 4, p)
                     }
                     else -> c.drawCircle(cx, cy, 12f, p)
                 }

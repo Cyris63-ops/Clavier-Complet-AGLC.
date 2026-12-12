@@ -31,6 +31,10 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputContentInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.*
+import android.app.AlertDialog
+import android.content.pm.PackageManager
+import android.view.WindowInsetsController
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.emoji2.emojipicker.EmojiPickerView
 import com.google.mlkit.vision.common.InputImage
@@ -402,7 +406,7 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
         } catch (_: Exception) {}
     }
 
-    private fun rebuildKeyboardNow() {
+        private fun rebuildKeyboardNow() {
         if (!::rootContainer.isInitialized) return
         rootContainer.removeAllViews()
         applyBackgroundAndAlpha()
@@ -412,49 +416,65 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
             prefs.getInt("key_alpha", 215)
         } else 255
 
+        // Synchroniser la barre système du bas (globe + flèche) avec la couleur du thème
+        try {
+            window?.window?.let { win ->
+                win.navigationBarColor = colors[0]
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    val isLight = prefs.getString("theme", "gboard") == "light"
+                    win.insetsController?.setSystemBarsAppearance(
+                        if (isLight) WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS else 0,
+                        WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+                    )
+                }
+            }
+        } catch (_: Exception) {}
+
         if (translateBarActive) {
             rootContainer.addView(buildLiveTranslateBar(colors, alpha))
         } else {
             rootContainer.addView(buildTopSuggestionBar(colors, alpha))
         }
 
-        // Barre 2 : Diacritiques AGLC combinables + Coup de glotte + Gomme à accent
-        val diacriticBar = HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            setPadding(8, 2, 8, 6)
-        }
-        val diaRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val diacritics = listOf(
-            "◌̧" to "\u0327", "◌́" to "\u0301", "◌̀" to "\u0300",
-            "◌̂" to "\u0302", "◌̌" to "\u030C", "◌̄" to "\u0304",
-            "◌̈" to "\u0308", "ʔ" to "ʔ", "⌫́" to "STRIP_ACCENT"
-        )
-        for ((label, code) in diacritics) {
-            val chip = TextView(this).apply {
-                text = label
-                textSize = 17f
-                typeface = cleanFont
-                gravity = Gravity.CENTER
-                setTextColor(colors[4])
-                background = makeRoundedBg(colors[2], alpha, 16f)
-                setPadding(24, 9, 24, 9)
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { setMargins(4, 0, 4, 0) }
-                setOnClickListener {
-                    feedback()
-                    when (code) {
-                        "STRIP_ACCENT" -> stripLastDiacritic()
-                        "ʔ" -> commitChar("ʔ")
-                        else -> applyCombining(code)
+        // Barre 2 : Diacritiques AGLC uniquement dans les modes de saisie texte
+        if (mode in listOf("ALPHA", "AGLC", "NUM", "SYM")) {
+            val diacriticBar = HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false
+                setPadding(8, 2, 8, 6)
+            }
+            val diaRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            val diacritics = listOf(
+                "◌̧" to "\u0327", "◌́" to "\u0301", "◌̀" to "\u0300",
+                "◌̂" to "\u0302", "◌̌" to "\u030C", "◌̄" to "\u0304",
+                "◌̈" to "\u0308", "ʔ" to "ʔ", "⌫́" to "STRIP_ACCENT"
+            )
+            for ((label, code) in diacritics) {
+                val chip = TextView(this).apply {
+                    text = label
+                    textSize = 17f
+                    typeface = cleanFont
+                    gravity = Gravity.CENTER
+                    setTextColor(colors[4])
+                    background = makeRoundedBg(colors[2], alpha, 16f)
+                    setPadding(24, 9, 24, 9)
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { setMargins(4, 0, 4, 0) }
+                    setOnClickListener {
+                        feedback()
+                        when (code) {
+                            "STRIP_ACCENT" -> stripLastDiacritic()
+                            "ʔ" -> commitChar("ʔ")
+                            else -> applyCombining(code)
+                        }
                     }
                 }
+                diaRow.addView(chip)
             }
-            diaRow.addView(chip)
+            diacriticBar.addView(diaRow)
+            rootContainer.addView(diacriticBar)
         }
-        diacriticBar.addView(diaRow)
-        rootContainer.addView(diacriticBar)
 
         val screenW = resources.displayMetrics.widthPixels
         val wrapper = LinearLayout(this).apply {

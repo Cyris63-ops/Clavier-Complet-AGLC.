@@ -1110,68 +1110,121 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
         })
         panel.addView(btm)
     }
-            private fun buildClipboardPanel(panel: LinearLayout, colors: IntArray, alpha: Int) {
+                private fun buildClipboardPanel(panel: LinearLayout, colors: IntArray, alpha: Int) {
         purgeExpiredClips()
-        val scroll = ScrollView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 380)
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(12, 8, 12, 10)
         }
-        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        header.addView(TextView(this).apply {
+            text = "←  Presse-papiers"
+            textSize = 15f
+            typeface = cleanFont
+            setTextColor(colors[4])
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener { feedback(); mode = "ALPHA"; scheduleRebuild() }
+        })
+        header.addView(TextView(this).apply {
+            text = "Vider"
+            textSize = 12f
+            setTextColor(Color.parseColor("#F28B82"))
+            setPadding(14, 6, 14, 6)
+            setOnClickListener {
+                feedback()
+                clipHistory.removeAll { !it.pinned }
+                saveClipHistory()
+                scheduleRebuild()
+            }
+        })
+        panel.addView(header)
+
+        val scroll = ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 460)
+        }
+        val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+
         if (clipHistory.isEmpty()) {
-            list.addView(TextView(this).apply {
+            grid.addView(TextView(this).apply {
                 text = "Presse-papiers vide. Copie du texte ou une image, ou prends une capture d'écran !"
                 textSize = 13f; typeface = cleanFont; setTextColor(colors[4]); setPadding(20, 40, 20, 40)
             })
         } else {
-            for (entry in clipHistory.toList()) {
-                val card = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    background = makeRoundedBg(colors[1], alpha, 18f)
-                    setPadding(16, 12, 12, 12)
-                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(6, 5, 6, 5) }
-                }
-                if (entry.imagePath != null) {
-                    val thumb = ImageView(this).apply {
-                        layoutParams = LinearLayout.LayoutParams(90, 90).apply { setMargins(0, 0, 14, 0) }
-                        scaleType = ImageView.ScaleType.CENTER_CROP
-                        try { setImageBitmap(BitmapFactory.decodeFile(entry.imagePath)) } catch (_: Exception) {}
+            val items = clipHistory.toList()
+            for (i in items.indices step 2) {
+                val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; weightSum = 2f }
+                for (j in 0..1) {
+                    val entry = items.getOrNull(i + j)
+                    if (entry == null) {
+                        row.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
+                        continue
+                    }
+                    val card = LinearLayout(this).apply {
+                        orientation = LinearLayout.VERTICAL
+                        background = makeRoundedBg(colors[1], alpha, 22f)
+                        setPadding(16, 14, 16, 14)
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                            setMargins(6, 6, 6, 6)
+                        }
                         setOnClickListener { feedback(); pasteClipEntry(entry) }
                     }
-                    card.addView(thumb)
-                }
-                val contentTv = TextView(this).apply {
-                    text = if (entry.imagePath != null) (if (entry.pinned) "📌 Image épinglée" else "Image / Capture") else ((if (entry.pinned) "📌 " else "") + entry.text)
-                    maxLines = 2; textSize = 13f; typeface = cleanFont; setTextColor(colors[4])
-                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                    setOnClickListener { feedback(); pasteClipEntry(entry) }
-                }
-                val pinBtn = TextView(this).apply {
-                    text = if (entry.pinned) "Dépingler" else "Épingler"
-                    textSize = 11f; setTextColor(Color.parseColor("#8AB4F8")); setPadding(12, 8, 12, 8)
-                    setOnClickListener {
-                        feedback()
-                        entry.pinned = !entry.pinned
-                        clipHistory.sortByDescending { it.pinned }
-                        saveClipHistory()
-                        scheduleRebuild()
+                    if (entry.imagePath != null) {
+                        val thumb = ImageView(this).apply {
+                            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 170).apply {
+                                setMargins(0, 0, 0, 8)
+                            }
+                            scaleType = ImageView.ScaleType.CENTER_CROP
+                            try { setImageBitmap(BitmapFactory.decodeFile(entry.imagePath)) } catch (_: Exception) {}
+                        }
+                        card.addView(thumb)
+                    } else {
+                        card.addView(TextView(this).apply {
+                            text = entry.text ?: ""
+                            maxLines = 4
+                            minLines = 3
+                            textSize = 13f
+                            typeface = cleanFont
+                            setTextColor(colors[4])
+                        })
                     }
-                }
-                val delBtn = TextView(this).apply {
-                    text = "✕"
-                    textSize = 14f; setTextColor(Color.parseColor("#F28B82")); setPadding(12, 8, 8, 8)
-                    setOnClickListener {
-                        feedback()
-                        clipHistory.remove(entry)
-                        saveClipHistory()
-                        scheduleRebuild()
+                    val actions = LinearLayout(this).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.END
+                        setPadding(0, 8, 0, 0)
                     }
+                    actions.addView(TextView(this).apply {
+                        text = if (entry.pinned) "📌" else "Épingler"
+                        textSize = 11f
+                        setTextColor(Color.parseColor("#8AB4F8"))
+                        setPadding(8, 4, 14, 4)
+                        setOnClickListener {
+                            feedback()
+                            entry.pinned = !entry.pinned
+                            clipHistory.sortByDescending { it.pinned }
+                            saveClipHistory()
+                            scheduleRebuild()
+                        }
+                    })
+                    actions.addView(TextView(this).apply {
+                        text = "✕"
+                        textSize = 13f
+                        setTextColor(Color.parseColor("#F28B82"))
+                        setPadding(8, 4, 4, 4)
+                        setOnClickListener {
+                            feedback()
+                            clipHistory.remove(entry)
+                            saveClipHistory()
+                            scheduleRebuild()
+                        }
+                    })
+                    card.addView(actions)
+                    row.addView(card)
                 }
-                card.addView(contentTv); card.addView(pinBtn); card.addView(delBtn)
-                list.addView(card)
+                grid.addView(row)
             }
         }
-        scroll.addView(list); panel.addView(scroll)
-        panel.addView(makeSpecialKey("ABC", 1f, colors, alpha, true) { mode = "ALPHA"; scheduleRebuild() })
+        scroll.addView(grid)
+        panel.addView(scroll)
     }
 
     private fun pasteClipEntry(entry: ClipEntry) {
@@ -1181,7 +1234,7 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
         } else if (entry.imagePath != null) {
             try {
                 val file = File(entry.imagePath)
-                val uri = Uri.fromFile(file)
+                val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
                 val info = InputContentInfo(uri, ClipDescription("Image", arrayOf("image/jpeg", "image/png")), null)
                 val ok = ic.commitContent(info, 1, null)
                 if (!ok) {

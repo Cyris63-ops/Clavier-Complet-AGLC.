@@ -1482,8 +1482,21 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
         }
     }
 
-    private fun deleteOneChar() {
+        private fun deleteOneChar() {
         val ic = currentInputConnection ?: return
+        if (translateBarActive && translateInputBuffer.isNotEmpty()) {
+            translateInputBuffer = translateInputBuffer.dropLast(1)
+            if (translateInputBuffer.isEmpty()) {
+                if (lastInjectedTranslation.isNotEmpty()) {
+                    ic.deleteSurroundingText(lastInjectedTranslation.length, 0)
+                    lastInjectedTranslation = ""
+                }
+            } else {
+                triggerLiveTranslation()
+            }
+            scheduleRebuild()
+            return
+        }
         val selected = ic.getSelectedText(0)?.toString()
         if (!selected.isNullOrEmpty()) {
             lastDeletedText = selected
@@ -1499,15 +1512,15 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
 
     private fun commitChar(ch: String) {
         val ic = currentInputConnection ?: return
+        if (translateBarActive) {
+            translateInputBuffer += ch
+            if (shiftState == 1) shiftState = 0
+            triggerLiveTranslation()
+            scheduleRebuild()
+            return
+        }
         if (ch == " " || ch == "." || ch == "," || ch == "!" || ch == "?") {
             learnCurrentWord()
-            if (translateBarActive && (ch == " " || ch == "." || ch == "!" || ch == "?")) {
-                ic.commitText(ch, 1)
-                triggerLiveTranslation()
-                if (shiftState == 1) shiftState = 0
-                scheduleRebuild()
-                return
-            }
         }
         ic.commitText(ch, 1)
         if (shiftState == 1) shiftState = 0
@@ -1515,8 +1528,7 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
     }
 
     private fun triggerLiveTranslation() {
-        val ic = currentInputConnection ?: return
-        val raw = ic.getTextBeforeCursor(250, 0)?.toString()?.trim() ?: return
+        val raw = translateInputBuffer.trim()
         if (raw.isEmpty()) return
         val sl = translateLangs[srcLangIdx].second
         val tl = translateLangs[tgtLangIdx].second
@@ -1537,11 +1549,13 @@ class AglcKeyboardService : InputMethodService(), TextToSpeech.OnInitListener {
                 val translated = sb.toString().trim()
                 if (translated.isNotEmpty()) {
                     handler.post {
-                        val cur = currentInputConnection?.getTextBeforeCursor(250, 0)?.toString() ?: ""
-                        if (cur.trim() == raw) {
-                            currentInputConnection?.deleteSurroundingText(cur.length, 0)
-                            currentInputConnection?.commitText("$translated ", 1)
+                        val ic = currentInputConnection ?: return@post
+                        if (lastInjectedTranslation.isNotEmpty()) {
+                            ic.deleteSurroundingText(lastInjectedTranslation.length, 0)
                         }
+                        val out = if (translateInputBuffer.endsWith(" ")) "$translated " else translated
+                        ic.commitText(out, 1)
+                        lastInjectedTranslation = out
                     }
                 }
             } catch (_: Exception) {}
